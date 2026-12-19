@@ -1,0 +1,141 @@
+import { useRef, useState } from 'react';
+import { LogOut, Moon, Search, Settings, Sun, Upload, User } from 'lucide-react';
+import { validateCapsuleImport } from '@contextbridge/shared';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { useCapsuleStore } from '@/store/useCapsuleStore';
+
+export function TopNav() {
+  const currentUserEmail = useCapsuleStore((s) => s.currentUserEmail);
+  const logout = useCapsuleStore((s) => s.logout);
+  const searchQuery = useCapsuleStore((s) => s.searchQuery);
+  const setSearchQuery = useCapsuleStore((s) => s.setSearchQuery);
+  const theme = useCapsuleStore((s) => s.theme);
+  const toggleTheme = useCapsuleStore((s) => s.toggleTheme);
+  const setActiveNav = useCapsuleStore((s) => s.setActiveNav);
+  const upsertCapsule = useCapsuleStore((s) => s.upsertCapsule);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importFeedback, setImportFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  const handleImportFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const parsed: unknown = JSON.parse(text);
+      const result = validateCapsuleImport(parsed);
+
+      if (!result.valid || !result.capsule) {
+        setImportFeedback({
+          type: 'error',
+          message: result.errors[0] ?? 'Invalid capsule JSON format.',
+        });
+        return;
+      }
+
+      await upsertCapsule(result.capsule);
+      setImportFeedback({
+        type: 'success',
+        message: `Imported "${result.capsule.title}".`,
+      });
+    } catch {
+      setImportFeedback({
+        type: 'error',
+        message: 'Could not parse JSON file. Please check the file format.',
+      });
+    }
+  };
+
+  return (
+    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border bg-card px-6">
+      <div className="relative w-full max-w-md">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search capsules by title, platform, or objective..."
+          className="pl-9"
+          aria-label="Search capsules"
+        />
+      </div>
+
+      <div className="flex items-center gap-2">
+        {importFeedback && (
+          <span
+            className={
+              importFeedback.type === 'error'
+                ? 'text-xs text-destructive'
+                : 'text-xs text-success'
+            }
+          >
+            {importFeedback.message}
+          </span>
+        )}
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="application/json,.json"
+          onChange={handleImportFile}
+          className="hidden"
+        />
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Upload className="h-3.5 w-3.5" />
+          Import JSON
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={toggleTheme}
+          aria-label="Toggle color theme"
+          title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+        >
+          {theme === 'light' ? (
+            <Moon className="h-4 w-4 text-muted-foreground" />
+          ) : (
+            <Sun className="h-4 w-4 text-muted-foreground" />
+          )}
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => setActiveNav('settings')}
+          aria-label="Open settings"
+        >
+          <Settings className="h-4 w-4 text-muted-foreground" />
+        </Button>
+
+        <div
+          className="flex items-center gap-1.5 rounded-full border border-border bg-muted px-2.5 py-1 text-xs text-foreground"
+          title={currentUserEmail ?? 'Signed in'}
+        >
+          <User className="h-3.5 w-3.5 text-primary" />
+          <span className="max-w-[140px] truncate">{currentUserEmail}</span>
+        </div>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={logout}
+          title="Sign out"
+          className="text-xs text-muted-foreground hover:text-foreground"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          Sign Out
+        </Button>
+      </div>
+    </header>
+  );
+}

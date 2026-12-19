@@ -1,0 +1,65 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* ContextBridge Light Palette */
+    --background: 210 40% 98%;          /* #F8FAFC */
+    --foreground: 221 38% 15%;          /* #172033 */
+    --card: 0 0% 100%;                  /* #FFFFFF */
+    --card-foreground: 221 38% 15%;     /* #172033 */
+    --popover: 0 0% 100%;               /* #FFFFFF */
+    --popover-foreground: 221 38% 15%;  /* #172033 */
+    --primary: 231 100% 64%;            /* #465FFF */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 210 40% 96%;
+    --secondary-foreground: 221 38% 15%;
+    --muted: 210 40% 96%;
+    --muted-foreground: 215 16% 47%;    /* #64748B */
+    --accent: 210 40% 96%;
+    --accent-foreground: 221 38% 15%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 32% 91%;              /* #E2E8F0 */
+    --input: 214 32% 91%;               /* #E2E8F0 */
+    --ring: 231 100% 64%;               /* #465FFF */
+    --success: 142 76% 36%;             /* #16A34A */
+    --warning: 32 95% 44%;              /* #D97706 */
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    --background: 222 47% 7%;           /* #0A0F1A */
+    --foreground: 210 40% 96%;          /* #F1F5F9 */
+    --card: 222 38% 11%;                /* #111827 */
+    --card-foreground: 210 40% 96%;
+    --popover: 222 38% 11%;
+    --popover-foreground: 210 40% 96%;
+    --primary: 231 100% 67%;            /* #576DFF */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 217 33% 16%;
+    --secondary-foreground: 210 40% 96%;
+    --muted: 217 33% 16%;
+    --muted-foreground: 215 20% 65%;    /* #94A3B8 */
+    --accent: 217 33% 16%;
+    --accent-foreground: 210 40% 96%;
+    --destructive: 0 63% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 217 33% 18%;              /* #1E293B */
+    --input: 217 33% 18%;
+    --ring: 231 100% 67%;
+    --success: 142 70% 45%;
+    --warning: 38 92% 50%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans;
+  }
+}

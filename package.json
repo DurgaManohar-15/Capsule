@@ -1,0 +1,19 @@
+{
+  "name": "contextbridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ContextBridge — Cross-AI Conversation Continuity Platform",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:dashboard": "npm --workspace=@contextbridge/dashboard run dev",
+    "dev:extension": "npm --workspace=@contextbridge/extension run dev",
+    "build": "npm --workspace=@contextbridge/shared run build && npm --workspace=@contextbridge/dashboard run build && npm --workspace=@contextbridge/extension run build",
+    "build:dashboard": "npm --workspace=@contextbridge/shared run build && npm --workspace=@contextbridge/dashboard run build",
+    "build:extension": "npm --workspace=@contextbridge/shared run build && npm --workspace=@contextbridge/extension run build",
+    "typecheck": "npm --workspace=@contextbridge/shared run typecheck && npm --workspace=@contextbridge/dashboard run typecheck && npm --workspace=@contextbridge/extension run typecheck",
+    "test": "npm --workspace=@contextbridge/shared run test && npm --workspace=@contextbridge/dashboard run test && npm --workspace=@contextbridge/extension run test"
+  }
+}
