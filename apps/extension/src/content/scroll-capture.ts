@@ -47,7 +47,7 @@ function findScrollableContainer(): Element | null {
 }
 
 function messageDedupeKey(msg: ConversationMessage): string {
-  const isSyntheticId = /^(?:chatgpt|gemini|claude|copilot|generic)-(?:msg|turn|block)-/.test(
+  const isSyntheticId = /^(?:chatgpt|gemini|claude|copilot|generic)-(?:msg|turn|block|body)-/.test(
     msg.id,
   );
   if (!isSyntheticId && msg.id) {

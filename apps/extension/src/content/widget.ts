@@ -439,6 +439,7 @@ export class InPageCapsuleWidget {
       }
 
       const capsule = buildCapturedCapsule(extraction);
+      let usedGeminiAi = false;
       if (typeof chrome !== 'undefined' && chrome.runtime?.id && chrome.runtime.sendMessage) {
         try {
           const enhanced = (await chrome.runtime.sendMessage({
@@ -448,6 +449,7 @@ export class InPageCapsuleWidget {
           })) as { enhancedPrompt?: string | null } | undefined;
           if (enhanced?.enhancedPrompt) {
             capsule.continuationPrompt = enhanced.enhancedPrompt;
+            usedGeminiAi = true;
           }
         } catch {
           // Keep rule-based continuation prompt if enhancement fails
@@ -456,7 +458,9 @@ export class InPageCapsuleWidget {
       await saveStoredCapsule(capsule);
       this.statusText = {
         type: 'success',
-        text: `Saved full chat "${capsule.title}" (${capsule.messageCount} msgs).`,
+        text: `Saved "${capsule.title}" (${capsule.messageCount} msgs · ${
+          usedGeminiAi ? 'AI summary' : 'basic summary'
+        }).`,
       };
     } catch (err) {
       this.statusText = {

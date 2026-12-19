@@ -48,4 +48,59 @@ describe('generateGeminiContinuationPrompt', () => {
     ]);
     expect(result).toBeNull();
   });
+
+  it('prioritizes the active ending turns over earlier unrelated topics', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: 'I need clarity on my Deloitte US-India Offices assessment and the 6-month wait rule for 2027 NLA eligibility.',
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    await generateGeminiContinuationPrompt('test-key', 'Doubts Clarify చేయడం', [
+      {
+        id: '1',
+        role: 'user',
+        content: 'Summarize Stay Sync Student Hostel & PG Finder System for my resume in 500 characters.',
+        sequenceNumber: 1,
+      },
+      {
+        id: '2',
+        role: 'assistant',
+        content: 'Here is your 500-character Stay Sync resume summary.',
+        sequenceNumber: 2,
+      },
+      {
+        id: '3',
+        role: 'assistant',
+        content: 'Deloitte US-India Offices assessment లో 6 నెలల wait ఉండొచ్చు. 2027 NLA కోసం final rules చెక్ చేయాలి.',
+        sequenceNumber: 3,
+      },
+      {
+        id: '4',
+        role: 'user',
+        content: 'అయితే entity సేమ్ అదే ఉంది, US India offices అనే ఉంది. నువ్వే చెక్ చేసి clarity గా చెప్పు.',
+        sequenceNumber: 4,
+      },
+    ]);
+
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body as string) as {
+      contents: Array<{ parts: Array<{ text: string }> }>;
+    };
+    const sentPrompt = body.contents[0].parts[0].text;
+    expect(sentPrompt).toContain('LATEST TURNS (ACTIVE STOPPING POINT — highest priority)');
+    expect(sentPrompt).toContain('Deloitte US-India Offices');
+    expect(sentPrompt).toContain('NO HALLUCINATIONS OR CROSS-TOPIC MIXING');
+  });
 });
