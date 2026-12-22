@@ -91,11 +91,18 @@ export async function deleteCapsules(ids: readonly string[], ownerEmail: string)
   });
 }
 
-/** Erases every profile's capsules. Deletion records stay; they hold no conversation data. */
-export async function eraseCapsules(): Promise<void> {
+/** Erases one owner's capsules without recording deletions. */
+export async function eraseCapsules(ownerEmail: string): Promise<void> {
+  const ids = (await getAllCapsules(ownerEmail)).map((c) => c.id);
+  if (ids.length === 0) return;
   await transact('readwrite', (store) => {
-    store.clear();
+    for (const id of ids) store.delete(id);
   });
+}
+
+/** Gives capsules saved before signing in to the profile that signed in. */
+export async function adoptCapsules(from: string, to: string): Promise<void> {
+  await saveCapsules((await getAllCapsules(from)).map((c) => ({ ...c, ownerEmail: to })));
 }
 
 export async function getTombstones(ownerEmail: string): Promise<Tombstone[]> {

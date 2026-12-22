@@ -3,7 +3,7 @@
 ## Flow
 
 ```
-AI site ── adapter ── scroll capture ── capsule engine ── chrome.storage.session
+AI site ── adapter ── scroll capture ── capsule engine ── chrome.storage.local
                                                                │
                                        dashboard bridge (two-way, same browser)
                                                                │
@@ -39,13 +39,14 @@ Status is `complete` only if both ends were reached, no step was disconnected an
 **Transfer.** `insertTextIntoInput` uses the route each editor understands, keeps the user's draft and never
 submits. `transfer.ts` reads the input box back and uses the clipboard if the text is not there.
 
-**Storage.** One `chrome.storage.session` key per capsule: memory only (about 10 MB), erased when the browser
-closes. Transcripts are never written to disk or to a website's origin. Settings such as the Gemini key stay in
-`chrome.storage.local`.
+**Storage.** One `chrome.storage.local` key per capsule, labelled with the profile that saved it and kept until it is
+deleted. Capsules saved without a profile are erased at the next browser start, or join the profile chosen before
+then. Transcripts are never written to a website's origin. The widget and popup show capsules created since the
+browser started and keep earlier ones behind "Show previous".
 
-**Session end in the dashboard.** `apps/dashboard/src/lib/browser-session.ts` erases IndexedDB when its session
-cookie is gone or the extension reports a new browser session. It runs the next time the dashboard opens, so the
-dashboard's copy stays on disk until then.
+**Login in the dashboard.** The Google login is in the dashboard's localStorage and stays until the user signs out.
+If there is none, the dashboard opens as the extension's profile. Signing out clears both.
+`browser-session.ts` erases only capsules without a profile when the browser was closed.
 
 **Scan overlay.** `scan-overlay.ts` draws the lightning border while `captureAndSave` runs.
 
@@ -57,8 +58,10 @@ All are `window.postMessage` on the dashboard's own origin.
 |---|---|---|
 | `CONTEXTBRIDGE_DASHBOARD_HELLO` | page → extension | Asks for `EXT_READY` again |
 | `CONTEXTBRIDGE_EXT_READY` `{profile}` | extension → page | The extension has started, and its chosen profile. With one, the dashboard skips the sign-in screen |
+| `CONTEXTBRIDGE_EXT_PROFILE` `{profile}` | extension → page | Another profile was chosen, or none |
+| `CONTEXTBRIDGE_EXT_GONE` | extension → page | The extension was reloaded; the page needs a refresh |
 | `CONTEXTBRIDGE_DASHBOARD_READY` `{email, local}` | page → extension | Who is signed in, or `local: true` when used without an account |
-| `CONTEXTBRIDGE_EXT_CAPSULES_SYNC` `{capsules, deleted, browserSession}` | extension → page | That profile's capsules and deletions; repeated on every change |
+| `CONTEXTBRIDGE_EXT_CAPSULES_SYNC` `{owner, capsules, deleted, browserSession}` | extension → page | That profile's capsules and deletions; repeated on every change |
 | `CONTEXTBRIDGE_DASHBOARD_UPSERT` `{capsule}` | page → extension | An edit; applied only if newer |
 | `CONTEXTBRIDGE_DASHBOARD_DELETE` `{ids}` | page → extension | Deletions |
 | `CONTEXTBRIDGE_DASHBOARD_SIGNED_OUT` | page → extension | Forget the profile |

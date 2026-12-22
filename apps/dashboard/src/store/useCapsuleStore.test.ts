@@ -10,10 +10,12 @@ vi.mock('@/lib/db', () => ({
   getTombstones: async () => [],
   saveCapsules: async () => {},
   deleteCapsules: async () => {},
+  adoptCapsules: async () => {},
 }));
 vi.mock('@/lib/browser-session', () => ({
   eraseIfBrowserWasClosed: async () => {},
   LOCAL_MODE_KEY: 'contextbridge_local_mode',
+  LOCAL_PROFILE: 'local@this-browser',
 }));
 
 import { LOCAL_PROFILE, useCapsuleStore } from './useCapsuleStore';
@@ -66,6 +68,15 @@ describe('useCapsuleStore', () => {
     expect(useCapsuleStore.getState().currentUserEmail).toBe(LOCAL_PROFILE);
     expect(useCapsuleStore.getState().isLoading).toBe(false);
     await useCapsuleStore.getState().logout();
+    expect(useCapsuleStore.getState().currentUserEmail).toBeNull();
+  });
+
+  it('uses the extension profile, and leaves when it is signed out there', async () => {
+    const store = useCapsuleStore.getState();
+    store.setExtensionProfile('dev@gmail.com');
+    await store.continueWithoutAccount();
+    expect(useCapsuleStore.getState().currentUserEmail).toBe('dev@gmail.com');
+    store.setExtensionProfile(null);
     expect(useCapsuleStore.getState().currentUserEmail).toBeNull();
   });
 });

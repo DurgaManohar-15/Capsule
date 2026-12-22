@@ -5,11 +5,15 @@ import {
   getBrowserSessionId,
   getDeletedCapsules,
   getStoredCapsules,
+  isExtensionContextValid,
   onCapsulesChanged,
+  onProfileChanged,
   saveIfNewer,
   setActiveGmail,
 } from '../storage/chrome-storage';
 
+/** The dashboard's owner name for capsules that belong to no profile. */
+const NO_PROFILE = 'local@this-browser';
 export const DASHBOARD_ORIGIN = 'http://localhost:5173';
 
 /**
@@ -33,7 +37,7 @@ export function initDashboardBridge(): void {
       getDeletedCapsules(),
       getBrowserSessionId(),
     ]);
-    post({ type: 'CONTEXTBRIDGE_EXT_CAPSULES_SYNC', capsules, deleted, browserSession });
+    post({ type: 'CONTEXTBRIDGE_EXT_CAPSULES_SYNC', owner: email, capsules, deleted, browserSession });
   };
 
   /** Lets the dashboard skip its sign-in screen when a profile is already chosen here. */
@@ -58,14 +62,15 @@ export function initDashboardBridge(): void {
         return;
       case 'CONTEXTBRIDGE_DASHBOARD_SIGNED_OUT':
         mode = null;
-        // Without an account the dashboard never chose the profile, so it must not reset it.
-        if (data.local !== true) await setActiveGmail(null);
+        await setActiveGmail(null);
         return;
       case 'CONTEXTBRIDGE_DASHBOARD_UPSERT': {
         const capsule = validateCapsuleImport(data.capsule).capsule;
-        if (mode && capsule) {
-          await saveIfNewer({ ...capsule, ownerEmail: (await owner()) ?? undefined });
-        }
+        if (!mode || !capsule) return;
+        const email = await owner();
+        const from = capsule.ownerEmail === NO_PROFILE ? null : (capsule.ownerEmail ?? null);
+        // The profile may have been switched meanwhile; never relabel someone else's capsule.
+        if (from === email) await saveIfNewer({ ...capsule, ownerEmail: email ?? undefined });
         return;
       }
       case 'CONTEXTBRIDGE_DASHBOARD_DELETE': {
@@ -77,15 +82,26 @@ export function initDashboardBridge(): void {
     }
   };
 
-  window.addEventListener('message', (event) => {
+  const onMessage = (event: MessageEvent) => {
     if (event.source !== window || event.origin !== window.location.origin) return;
-    if (event.data && typeof event.data === 'object') {
-      handle(event.data as Record<string, unknown>).catch((err: unknown) =>
-        console.warn('ContextBridge: dashboard sync failed.', err instanceof Error ? err.message : ''),
-      );
+    if (!String(event.data?.type).startsWith('CONTEXTBRIDGE_DASHBOARD_')) return;
+    if (!isExtensionContextValid()) {
+      // The extension was reloaded while this page was open. A page refresh connects it again.
+      window.removeEventListener('message', onMessage);
+      post({ type: 'CONTEXTBRIDGE_EXT_GONE' });
+      return;
     }
-  });
+    handle(event.data as Record<string, unknown>).catch((err: unknown) => {
+      if (!isExtensionContextValid()) return;
+      console.warn('ContextBridge: dashboard sync failed.', err instanceof Error ? err.message : '');
+    });
+  };
+  window.addEventListener('message', onMessage);
   onCapsulesChanged(() => void pushCapsules());
+  onProfileChanged(
+    () =>
+      void getActiveGmail().then((profile) => post({ type: 'CONTEXTBRIDGE_EXT_PROFILE', profile })),
+  );
 
   // No capsules are sent until the dashboard answers.
   void announceReady();

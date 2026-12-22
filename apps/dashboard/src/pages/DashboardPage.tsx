@@ -79,7 +79,7 @@ export function DashboardPage() {
 
   const sectionHeading =
     activeNav === 'overview'
-      ? 'This session'
+      ? 'Your capsules'
       : activeNav === 'favorites'
         ? 'Favorites'
         : activeNav === 'recent'
@@ -182,7 +182,7 @@ export function DashboardPage() {
         <EmptyState
           title={
             capsules.length === 0
-              ? 'Nothing saved in this session'
+              ? 'Nothing saved yet'
               : 'No capsules match your current filters'
           }
           description={

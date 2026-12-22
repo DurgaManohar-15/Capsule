@@ -107,7 +107,7 @@ export function SettingsPage() {
             Optional Cloud Sync (FastAPI + Supabase)
           </CardTitle>
           <CardDescription>
-            Capsules you sync are kept in your own Supabase database after the browser closes. Leave this unused if you want everything erased.
+            Keeps a copy of your capsules in your own Supabase database, so you can open them on another computer. Needs Google sign-in.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -156,7 +156,7 @@ export function SettingsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex items-center justify-between text-sm">
-            <span className="text-muted-foreground">Capsules in this session</span>
+            <span className="text-muted-foreground">Saved capsules</span>
             <span className="font-medium text-foreground">{capsules.length}</span>
           </div>
           <Separator />
@@ -164,8 +164,7 @@ export function SettingsPage() {
             <div>
               <p className="text-sm font-medium text-foreground">Delete everything now</p>
               <p className="text-xs text-muted-foreground">
-                Deletes all your capsules from the dashboard and the extension. This also happens by itself
-                when you close the browser. Cloud copies are deleted at the next sync.
+                Deletes all your capsules from the dashboard and the extension. Cloud copies are deleted at the next sync.
               </p>
             </div>
             {confirmClear ? (

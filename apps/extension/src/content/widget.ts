@@ -1,11 +1,12 @@
 import { SUPPORTED_PLATFORMS, type ContextCapsule } from '@contextbridge/shared';
 import {
-  clearStoredCapsules,
   countHiddenCapsules,
   deleteStoredCapsule,
+  deleteStoredCapsules,
   getActiveGmail,
   getStoredCapsules,
   saveStoredCapsule,
+  splitBySession,
 } from '../storage/chrome-storage';
 import type { PlatformAdapter } from './adapters/types';
 import { captureAndSave, describeCapture } from './capture-session';
@@ -69,8 +70,12 @@ function pageIsDark(): boolean {
   return (r * 299 + g * 587 + b * 114) / 1000 > 140;
 }
 
-const timeOf = (iso: string) =>
-  new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const timeOf = (iso: string) => {
+  const date = new Date(iso);
+  return date.toDateString() === new Date().toDateString()
+    ? date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : date.toLocaleDateString([], { day: 'numeric', month: 'short' });
+};
 
 const WIDGET_CSS = `
   :host { all: initial; }
@@ -146,7 +151,7 @@ const WIDGET_CSS = `
   .cb-confirm button { height: 30px; padding: 0 11px; border-radius: 8px; font-size: 12px; font-weight: 650; }
   .cb-confirm .cb-cancel { border: 1px solid var(--line); background: var(--panel); color: var(--text); }
   .cb-confirm .cb-clear-yes { border: 0; background: #c4243b; color: #fff; }
-  .cb-list { overflow-y: auto; padding: 0 8px 8px; scrollbar-width: thin; }
+  .cb-list { padding: 0 8px 8px; }
   .cb-row { display: flex; align-items: center; border-radius: 10px; }
   .cb-row:hover { background: var(--raised); }
   .cb-item { flex: 1; min-width: 0; text-align: left; padding: 9px 8px; border: 0; border-radius: 10px; background: transparent; }
@@ -156,6 +161,13 @@ const WIDGET_CSS = `
   .cb-paste { margin-left: auto; color: var(--spark); font-weight: 650; opacity: 0; }
   .cb-row:hover .cb-paste, .cb-item:focus-visible .cb-paste { opacity: 1; }
   .cb-empty { padding: 4px 16px 18px; color: var(--soft); font-size: 12px; }
+  .cb-previous {
+    display: block; width: 100%; text-align: left; padding: 10px 16px; border: 0;
+    border-top: 1px solid var(--line); background: transparent; color: var(--spark);
+    font-size: 12px; font-weight: 650;
+  }
+  .cb-previous:hover { background: var(--raised); }
+  .cb-scroll { overflow-y: auto; scrollbar-width: thin; }
   .cb-foot { padding: 9px 16px; border-top: 1px solid var(--line); color: var(--soft); font-size: 11.5px; }
   @media (prefers-reduced-motion: reduce) {
     .cb-popover, .cb-save-btn::after { animation: none !important; transition: none !important; }
@@ -182,6 +194,7 @@ export class InPageCapsuleWidget {
   private renderId = 0;
   private capturedCount = 0;
   private confirmingClear = false;
+  private showPrevious = false;
 
   constructor(adapter: PlatformAdapter) {
     this.adapter = adapter;
@@ -234,6 +247,7 @@ export class InPageCapsuleWidget {
     this.popoverOpen = true;
     this.statusText = null;
     this.confirmingClear = false;
+    this.showPrevious = false;
     await this.renderPopover();
   }
 
@@ -268,6 +282,7 @@ export class InPageCapsuleWidget {
       getStoredCapsules(activeEmail),
       countHiddenCapsules(activeEmail),
     ]);
+    const { current, previous } = await splitBySession(capsules);
     // A newer render, or a close, may have happened while storage was being read.
     if (renderId !== this.renderId || !this.popoverOpen) return;
 
@@ -303,20 +318,36 @@ export class InPageCapsuleWidget {
       top.appendChild(status);
     }
 
-    panel.append(header, top, this.listBar(capsules.length, activeEmail));
-    if (capsules.length === 0) {
-      panel.appendChild(el('div', 'cb-empty', 'Saved chats appear here, ready to paste into any AI.'));
-    } else {
+    panel.append(header, top, this.listBar(current, activeEmail));
+    const scroll = el('div', 'cb-scroll');
+    const listOf = (items: ContextCapsule[]) => {
       const list = el('div', 'cb-list');
-      list.append(...capsules.map((capsule) => this.capsuleRow(capsule, activeEmail)));
-      panel.appendChild(list);
+      list.append(...items.map((capsule) => this.capsuleRow(capsule, activeEmail)));
+      return list;
+    };
+    scroll.appendChild(
+      current.length > 0
+        ? listOf(current)
+        : el('div', 'cb-empty', 'Chats you save now appear here, ready to paste into any AI.'),
+    );
+    if (previous.length > 0) {
+      const toggle = button('cb-previous', () => {
+        this.showPrevious = !this.showPrevious;
+        void this.renderPopover();
+      }, `${this.showPrevious ? 'Hide' : 'Show'} ${previous.length} previous`);
+      toggle.setAttribute('aria-expanded', String(this.showPrevious));
+      scroll.appendChild(toggle);
+      if (this.showPrevious) scroll.appendChild(listOf(previous));
     }
+    panel.appendChild(scroll);
 
-    const notes = ['Capsules are erased when you close the browser.'];
+    const notes = activeEmail
+      ? []
+      : ['Not signed in: capsules are erased when you close the browser. Add your Gmail in the extension popup to keep them.'];
     if (hidden > 0) {
       notes.push(`${hidden} more ${hidden === 1 ? 'belongs' : 'belong'} to another profile. Switch profile in the extension popup.`);
     }
-    panel.appendChild(el('div', 'cb-foot', notes.join(' ')));
+    if (notes.length > 0) panel.appendChild(el('div', 'cb-foot', notes.join(' ')));
 
     this.popoverHost?.remove();
     root.appendChild(panel);
@@ -344,8 +375,9 @@ export class InPageCapsuleWidget {
     panel.style.right = `${Math.min(Math.max(16, right), Math.max(16, window.innerWidth - 352))}px`;
   }
 
-  /** The line above the list. Clear All turns it into a question with two plain buttons. */
-  private listBar(count: number, activeEmail: string | null): HTMLElement {
+  /** The line above this session's list. Clear All turns it into a question with two plain buttons. */
+  private listBar(current: ContextCapsule[], activeEmail: string | null): HTMLElement {
+    const count = current.length;
     if (this.confirmingClear && count > 0) {
       const bar = el('div', 'cb-bar cb-confirm');
       const actions = el('div', 'cb-actions');
@@ -357,17 +389,18 @@ export class InPageCapsuleWidget {
         button('cb-clear-yes', () => {
           this.confirmingClear = false;
           this.statusText = null;
-          void this.run(() => clearStoredCapsules(activeEmail));
+          void this.run(() => deleteStoredCapsules(current.map((c) => c.id), activeEmail));
         }, 'Delete all'),
       );
-      bar.append(el('span', '', `Delete ${count === 1 ? 'this capsule' : `all ${count} capsules`}?`), actions);
+      bar.append(el('span', '', `Delete ${count === 1 ? 'this capsule' : `all ${count} capsules`} from this session?`), actions);
       return bar;
     }
 
     const bar = el('div', 'cb-bar');
     const label = el('span');
     label.append(el('strong', '', count === 1 ? '1 capsule' : `${count} capsules`));
-    if (activeEmail) label.append(` for ${activeEmail}`);
+    label.append(' this session');
+    if (activeEmail) label.title = activeEmail;
     bar.appendChild(label);
     if (count > 0) {
       bar.appendChild(

@@ -8,10 +8,7 @@ export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
 let client: SupabaseClient | null = null;
 
-/**
- * The login is shared by every dashboard tab, so it is kept in localStorage.
- * `browser-session.ts` removes it when the browser was closed.
- */
+/** The login is shared by every dashboard tab and stays until the user signs out. */
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured) return null;
   if (!client) {

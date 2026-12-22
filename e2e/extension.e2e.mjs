@@ -47,7 +47,7 @@ try {
   let worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
   const stored = () =>
     worker.evaluate(async () =>
-      Object.entries(await chrome.storage.session.get(null))
+      Object.entries(await chrome.storage.local.get(null))
         .filter(([key]) => key.startsWith('contextbridge_capsule:'))
         .map(([, value]) => value),
     );
@@ -180,9 +180,9 @@ try {
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
   await until(async () => (await stored()).length === 0, 'delete reached the extension');
   await page.reload();
-  await page.getByText('Nothing saved in this session').waitFor();
+  await page.getByText('Nothing saved yet').waitFor();
   await page.waitForTimeout(700);
-  await page.getByText('Nothing saved in this session').waitFor();
+  await page.getByText('Nothing saved yet').waitFor();
   step('deleted capsule stays deleted');
   // --- Clear All in the widget ---
   await chat.bringToFront();
@@ -194,15 +194,15 @@ try {
   if (process.env.E2E_SHOTS) await chat.screenshot({ path: `${process.env.E2E_SHOTS}/clear.png` });
   await chat.getByRole('button', { name: 'Delete all' }).click();
   await until(async () => (await stored()).length === 0, 'clear all');
-  await page.getByText('Nothing saved in this session').waitFor();
+  await page.getByText('Nothing saved yet').waitFor();
   await page.reload();
   await page.waitForTimeout(900);
-  await page.getByText('Nothing saved in this session').waitFor();
+  await page.getByText('Nothing saved yet').waitFor();
   step('Clear All empties the extension and the open dashboard, and nothing comes back');
 
   // --- Staying signed in ---
   const second = await openDashboard();
-  await second.getByText('Nothing saved in this session').waitFor();
+  await second.getByText('Nothing saved yet').waitFor();
   await second.waitForTimeout(900);
   assert.equal(await second.evaluate(() => window.sawLogin), undefined);
   step('a new dashboard tab is already signed in, without a flash of the sign-in screen');
@@ -211,27 +211,34 @@ try {
   await googleButton(page).waitFor();
   await second.reload();
   await googleButton(second).waitFor();
+  await second.reload();
   await second.close();
   step('signing out shows the sign-in screen in every tab');
 
   // --- Without an account ---
-  await worker.evaluate((email) => chrome.storage.session.set({ contextbridge_session_gmail: email }), EMAIL);
+  await worker.evaluate((email) => chrome.storage.local.set({ contextbridge_profile: email }), EMAIL);
   await chat.bringToFront();
   await chat.getByRole('button', { name: 'Save Current Conversation' }).click();
   await until(async () => (await stored()).length === 1, 'saved for local mode', 90_000);
   const viaProfile = await openDashboard();
   await viaProfile.getByText('Shop backend').first().waitFor();
   assert.equal(await viaProfile.evaluate(() => window.sawLogin), undefined);
-  await viaProfile.getByText(EMAIL).first().waitFor({ state: 'attached' });
   if (process.env.E2E_SHOTS) await viaProfile.screenshot({ path: `${process.env.E2E_SHOTS}/profile.png` });
+  for (let i = 0; i < 3; i++) {
+    await viaProfile.reload();
+    await viaProfile.getByText('Shop backend').first().waitFor();
+    assert.equal(await viaProfile.evaluate(() => window.sawLogin), undefined);
+  }
   await viaProfile.getByRole('button', { name: 'Connect Google' }).click();
   await googleButton(viaProfile).waitFor();
+  await viaProfile.getByRole('button', { name: `Continue as ${EMAIL}` }).click();
+  await viaProfile.getByText('Shop backend').first().waitFor();
   await viaProfile.close();
   step('with a profile in the extension the dashboard opens directly');
   const local = await openDashboard('?error_description=Unable+to+exchange+external+code:+4/0A');
   await local.getByText('not set up correctly in Supabase').waitFor();
   if (process.env.E2E_SHOTS) await local.screenshot({ path: `${process.env.E2E_SHOTS}/login.png` });
-  await local.getByRole('button', { name: 'Continue without signing in' }).click();
+  await local.getByRole('button', { name: `Continue as ${EMAIL}` }).click();
   await local.getByText('Shop backend').first().waitFor();
   await local.reload();
   await local.getByText('Shop backend').first().click();
@@ -247,42 +254,86 @@ try {
   await local.getByRole('button', { name: 'Delete it everywhere' }).click();
   await until(async () => (await stored()).length === 0, 'local clear reached the extension');
   await local.close();
-  step('the dashboard works without signing in: view, edit, reload and clear');
+  step('the dashboard works without Google: view, edit, reload and clear');
 
   // --- Closing the browser ---
-  await page.evaluate(() => localStorage.removeItem('contextbridge_local_mode'));
-  await worker.evaluate(() => chrome.storage.session.remove('contextbridge_session_gmail'));
-  await page.reload();
+  await page.bringToFront();
+  await page.getByRole('button', { name: 'Sign out' }).click();
   await signIn(page);
-  await page.getByText('Nothing saved in this session').waitFor();
+  await page.getByText('Nothing saved yet').waitFor();
   await chat.bringToFront();
   await chat.getByRole('button', { name: 'Save Current Conversation' }).click();
   await until(async () => (await stored()).length === 1, 'saved before closing', 90_000);
   await page.getByText('Shop backend').first().waitFor();
-  assert.ok(!JSON.stringify(await worker.evaluate(() => chrome.storage.local.get(null))).includes('Shop'));
-  await context.close();
-  context = await launch();
-  worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
-  assert.equal((await stored()).length, 0);
+  const restart = async () => {
+    await context.close();
+    context = await launch();
+    worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+    // Chrome does not send this event to extensions loaded from the command line.
+    await worker.evaluate(() => chrome.runtime.onStartup.dispatch());
+    await new Promise((r) => setTimeout(r, 500));
+    await context.route('https://e2e.supabase.co/**', (route) => route.fulfill({ status: 200, json: {} }));
+    await context.route('https://chatgpt.com/**', html(fixture('chatgpt.html')));
+    await watchForLogin();
+  };
+  const openWidget = async () => {
+    const tab = await context.newPage();
+    await tab.goto('https://chatgpt.com/c/1');
+    await tab.locator('#contextbridge-inline-root button').click();
+    await tab.locator('.cb-bar').waitFor();
+    return tab;
+  };
+  await restart();
   const again = await openDashboard();
-  await googleButton(again).waitFor();
-  assert.equal(await again.evaluate(() => localStorage.getItem('contextbridge_auth')), null);
-  await again.getByRole('button', { name: 'Continue without signing in' }).click();
-  await again.getByText('Nothing saved in this session').waitFor();
-  await again.waitForTimeout(900);
-  await again.getByText('Nothing saved in this session').waitFor();
-  const left = await again.evaluate(
-    () =>
-      new Promise((resolve) => {
-        const open = indexedDB.open('contextbridge_db');
-        open.onsuccess = () => {
-          const all = open.result.transaction('capsules').objectStore('capsules').getAll();
-          all.onsuccess = () => resolve(all.result.length);
-        };
-      }),
-  );
-  assert.equal(left, 0);
-  step('closing the browser erases every capsule from the extension and the dashboard');
+  await again.getByText('Shop backend').first().waitFor();
+  assert.equal(await again.evaluate(() => window.sawLogin), undefined);
+  assert.equal((await stored())[0].ownerEmail, EMAIL);
+  step('after closing the browser the user is still signed in and the capsules are there');
+
+  // --- Previous sessions in the widget ---
+  const later = await openWidget();
+  await later.getByRole('button', { name: 'Show 1 previous' }).waitFor();
+  assert.equal(await later.locator('.cb-item').count(), 0);
+  await later.getByRole('button', { name: 'Save Current Conversation' }).click();
+  await until(async () => (await stored()).length === 2, 'saved in the new session', 90_000);
+  await later.locator('.cb-status').waitFor();
+  assert.equal(await later.locator('.cb-item').count(), 1);
+  if (process.env.E2E_SHOTS) await later.screenshot({ path: `${process.env.E2E_SHOTS}/previous.png` });
+  await later.getByRole('button', { name: 'Show 1 previous' }).click();
+  await until(async () => (await later.locator('.cb-item').count()) === 2, 'previous shown');
+  if (process.env.E2E_SHOTS) await later.screenshot({ path: `${process.env.E2E_SHOTS}/previous-open.png` });
+  step('the widget shows this session and hides earlier capsules until asked');
+
+  // --- Extension reloaded while the dashboard is open ---
+  await again.bringToFront();
+  const warnings = [];
+  again.on('console', (m) => m.text().includes('sync failed') && warnings.push(m.text()));
+  await worker.evaluate(() => chrome.runtime.reload()).catch(() => {});
+  await again.waitForTimeout(1500);
+  await again.getByRole('button', { name: 'Add favorite' }).first().click();
+  await again.getByText('extension was updated. Refresh this page').waitFor();
+  assert.deepEqual(warnings, []);
+  step('reloading the extension asks for a refresh instead of logging an error');
+
+  // --- Without a profile ---
+  await restart();
+  const guest = await openDashboard();
+  await guest.getByRole('button', { name: 'Sign out' }).click();
+  await googleButton(guest).waitFor();
+  const anonymous = await openWidget();
+  await anonymous.getByRole('button', { name: 'Save Current Conversation' }).click();
+  await until(async () => (await stored()).some((c) => !c.ownerEmail), 'saved without a profile', 90_000);
+  await guest.getByRole('button', { name: 'Continue without signing in' }).click();
+  await guest.getByText('Shop backend').first().waitFor();
+  await guest.getByText('1 capsule', { exact: true }).waitFor();
+  await restart();
+  await until(async () => (await stored()).every((c) => c.ownerEmail === EMAIL), 'unowned erased');
+  assert.equal((await stored()).length, 2);
+  const closed = await openDashboard();
+  await googleButton(closed).waitFor();
+  await closed.getByRole('button', { name: 'Continue without signing in' }).click();
+  await closed.getByText('Nothing saved yet').waitFor();
+  step('without a profile capsules last one session, and an account keeps its own');
   console.log('\nAll end-to-end checks passed.');
 } finally {
   await context.close();

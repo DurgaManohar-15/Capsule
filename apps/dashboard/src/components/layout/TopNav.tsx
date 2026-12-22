@@ -7,11 +7,10 @@ import { LOCAL_PROFILE, useCapsuleStore } from '@/store/useCapsuleStore';
 
 export function TopNav() {
   const currentUserEmail = useCapsuleStore((s) => s.currentUserEmail);
-  const isLocal = currentUserEmail === LOCAL_PROFILE;
-  const extensionProfile = useCapsuleStore((s) => s.extensionProfile);
-  const profileName = isLocal ? (extensionProfile ?? 'Not signed in') : (currentUserEmail ?? '');
-  // With a profile the user is already in; Google is then only needed for cloud sync.
-  const signInLabel = extensionProfile ? 'Connect Google' : 'Sign in';
+  const isGoogle = useCapsuleStore((s) => Boolean(s.supabaseAccessToken));
+  const isGuest = currentUserEmail === LOCAL_PROFILE;
+  const profileName = isGuest ? 'Not signed in' : (currentUserEmail ?? '');
+  const requestLogin = useCapsuleStore((s) => s.requestLogin);
   const logout = useCapsuleStore((s) => s.logout);
   const searchQuery = useCapsuleStore((s) => s.searchQuery);
   const setSearchQuery = useCapsuleStore((s) => s.setSearchQuery);
@@ -144,16 +143,29 @@ export function TopNav() {
           <span className="max-w-[200px] truncate">{profileName}</span>
         </div>
 
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={logout}
-          title={isLocal ? 'Sign in with Google for cloud sync' : 'Sign out'}
-          className="text-xs text-muted-foreground hover:text-foreground"
-        >
-          {isLocal ? <LogIn className="h-4 w-4" /> : <LogOut className="h-4 w-4" />}
-          {isLocal ? signInLabel : 'Sign out'}
-        </Button>
+        {!isGoogle && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={requestLogin}
+            title="Sign in with Google for cloud sync"
+            className="text-xs text-muted-foreground hover:text-foreground"
+          >
+            <LogIn className="h-4 w-4" />
+            {isGuest ? 'Sign in' : 'Connect Google'}
+          </Button>
+        )}
+        {!isGuest && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void logout()}
+            className="text-xs text-muted-foreground hover:text-foreground"
+          >
+            <LogOut className="h-4 w-4" />
+            Sign out
+          </Button>
+        )}
       </div>
     </header>
   );

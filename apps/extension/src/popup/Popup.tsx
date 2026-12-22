@@ -20,13 +20,14 @@ import {
   type ContextCapsule,
 } from '@contextbridge/shared';
 import {
-  clearStoredCapsules,
   countHiddenCapsules,
   deleteStoredCapsule,
+  deleteStoredCapsules,
   getActiveGmail,
   getGeminiApiKey,
   getStoredCapsules,
   saveStoredCapsule,
+  splitBySession,
   setActiveGmail,
   setGeminiApiKey,
 } from '@/storage/chrome-storage';
@@ -45,7 +46,9 @@ export function Popup() {
   const [activePlatform, setActivePlatform] = useState<AIPlatform | null>(null);
   const [conversationTitle, setConversationTitle] = useState<string>('');
   const [usageLimitDetected, setUsageLimitDetected] = useState(false);
-  const [capsules, setCapsules] = useState<ContextCapsule[]>([]);
+  const [capsules, setCurrent] = useState<ContextCapsule[]>([]);
+  const [previous, setPrevious] = useState<ContextCapsule[]>([]);
+  const [showPrevious, setShowPrevious] = useState(false);
   const [activeGmail, setActiveGmailState] = useState<string | null>(null);
   const [gmailDraft, setGmailDraft] = useState('');
   const [geminiKey, setGeminiKey] = useState('');
@@ -94,8 +97,14 @@ export function Popup() {
     }
   }
 
+  async function setCapsules(all: ContextCapsule[]) {
+    const split = await splitBySession(all);
+    setCurrent(split.current);
+    setPrevious(split.previous);
+  }
+
   async function refreshCapsules(gmail: string | null) {
-    setCapsules(await getStoredCapsules(gmail));
+    await setCapsules(await getStoredCapsules(gmail));
     setHiddenCount(await countHiddenCapsules(gmail));
   }
 
@@ -170,7 +179,7 @@ export function Popup() {
         updatedAt: new Date().toISOString(),
       };
       const updated = await saveStoredCapsule(updatedCapsule);
-      setCapsules(updated);
+      await setCapsules(updated);
 
       setStatus({ type: 'success', message: response.message ?? 'Prompt inserted.' });
     } catch {
@@ -212,6 +221,65 @@ export function Popup() {
 
   const platformInfo = activePlatform ? SUPPORTED_PLATFORMS[activePlatform] : null;
 
+  const renderCapsule = (capsule: ContextCapsule) => (
+    <li
+      key={capsule.id}
+      className="rounded-xl border border-border bg-surface p-3 transition-colors hover:border-spark/60"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="truncate text-[13px] font-semibold text-foreground">
+            {capsule.title}
+          </p>
+          <p className="mt-0.5 flex items-center gap-1 text-[11px] text-muted">
+            <MessageSquare className="h-3 w-3" />
+            {capsule.messageCount} messages, {SUPPORTED_PLATFORMS[capsule.sourcePlatform]?.shortName ?? capsule.sourcePlatform}
+          </p>
+        </div>
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => handleCopyPrompt(capsule)}
+            title="Copy Continuation Prompt" aria-label="Copy Continuation Prompt"
+            className="rounded p-1 text-muted transition-colors hover:bg-background hover:text-foreground"
+          >
+            <Copy className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => handleExportCapsule(capsule)}
+            title="Export JSON" aria-label="Export JSON"
+            className="rounded p-1 text-muted transition-colors hover:bg-background hover:text-foreground"
+          >
+            <Download className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              const remaining = await deleteStoredCapsule(capsule.id, activeGmail);
+              await setCapsules(remaining);
+            }}
+            title="Delete Capsule" aria-label="Delete Capsule"
+            className="rounded p-1 text-muted transition-colors hover:bg-background hover:text-danger"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onClick={() => handleContinueCapsule(capsule)}
+        className="mt-2.5 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold text-foreground transition-colors hover:border-spark hover:text-spark"
+      >
+        {platformInfo
+          ? `Continue in ${platformInfo.shortName}`
+          : 'Copy Continuation Prompt'}
+        <ArrowRight className="h-3 w-3" />
+      </button>
+    </li>
+  );
+
   return (
     <div className="flex flex-col bg-background text-foreground">
       <header className="flex items-center justify-between border-b border-border bg-surface px-4 py-3">
@@ -243,7 +311,7 @@ export function Popup() {
               className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-foreground"
             >
               <LogOut className="h-3 w-3" />
-              Switch profile
+              Sign out
             </button>
           </div>
         ) : (
@@ -321,8 +389,10 @@ export function Popup() {
         </button>
 
         <p className="mt-2 text-[11.5px] leading-relaxed text-muted">
-          Reads the whole chat from the start. You can close this popup while it runs. Capsules are
-          erased when you close the browser.
+          Reads the whole chat from the start. You can close this popup while it runs.{' '}
+          {activeGmail
+            ? 'Capsules are kept for your profile until you delete them.'
+            : 'Add your Gmail above to keep capsules after you close the browser.'}
         </p>
 
         <div className="mt-2.5 border-t border-border pt-2">
@@ -383,7 +453,7 @@ export function Popup() {
       <section className="p-4">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-[13px] font-bold text-foreground">
-            Saved capsules ({capsules.length})
+            This session ({capsules.length})
           </h2>
           {capsules.length > 0 && !confirmClear && (
             <button
@@ -397,7 +467,7 @@ export function Popup() {
         </div>
         {confirmClear && capsules.length > 0 && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-danger/10 px-3 py-2 text-xs font-semibold text-danger">
-            {capsules.length === 1 ? 'Delete this capsule?' : `Delete all ${capsules.length} capsules?`}
+            {capsules.length === 1 ? 'Delete this capsule?' : `Delete these ${capsules.length} capsules?`}
             <span className="flex gap-1.5">
               <button
                 type="button"
@@ -411,7 +481,7 @@ export function Popup() {
                 type="button"
                 onClick={async () => {
                   setConfirmClear(false);
-                  await clearStoredCapsules(activeGmail);
+                  await deleteStoredCapsules(capsules.map((c) => c.id), activeGmail);
                   await refreshCapsules(activeGmail);
                 }}
                 className="h-7 rounded-md bg-danger-solid px-2.5 text-white"
@@ -424,72 +494,30 @@ export function Popup() {
 
         {capsules.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border bg-surface px-3 py-6 text-center">
-            <p className="text-xs font-medium text-foreground">No saved capsules</p>
+            <p className="text-xs font-medium text-foreground">Nothing saved in this session</p>
             <p className="mt-1 text-[11px] text-muted">
               Saved conversations will appear here for one-click continuation.
             </p>
           </div>
         ) : (
           <ul className="max-h-64 space-y-2 overflow-y-auto">
-            {capsules.map((capsule) => (
-              <li
-                key={capsule.id}
-                className="rounded-xl border border-border bg-surface p-3 transition-colors hover:border-spark/60"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-[13px] font-semibold text-foreground">
-                      {capsule.title}
-                    </p>
-                    <p className="mt-0.5 flex items-center gap-1 text-[11px] text-muted">
-                      <MessageSquare className="h-3 w-3" />
-                      {capsule.messageCount} messages, {SUPPORTED_PLATFORMS[capsule.sourcePlatform]?.shortName ?? capsule.sourcePlatform}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-0.5">
-                    <button
-                      type="button"
-                      onClick={() => handleCopyPrompt(capsule)}
-                      title="Copy Continuation Prompt" aria-label="Copy Continuation Prompt"
-                      className="rounded p-1 text-muted transition-colors hover:bg-background hover:text-foreground"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleExportCapsule(capsule)}
-                      title="Export JSON" aria-label="Export JSON"
-                      className="rounded p-1 text-muted transition-colors hover:bg-background hover:text-foreground"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const remaining = await deleteStoredCapsule(capsule.id, activeGmail);
-                        setCapsules(remaining);
-                      }}
-                      title="Delete Capsule" aria-label="Delete Capsule"
-                      className="rounded p-1 text-muted transition-colors hover:bg-background hover:text-danger"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleContinueCapsule(capsule)}
-                  className="mt-2.5 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold text-foreground transition-colors hover:border-spark hover:text-spark"
-                >
-                  {platformInfo
-                    ? `Continue in ${platformInfo.shortName}`
-                    : 'Copy Continuation Prompt'}
-                  <ArrowRight className="h-3 w-3" />
-                </button>
-              </li>
-            ))}
+            {capsules.map(renderCapsule)}
           </ul>
+        )}
+        {previous.length > 0 && (
+          <>
+            <button
+              type="button"
+              aria-expanded={showPrevious}
+              onClick={() => setShowPrevious((shown) => !shown)}
+              className="mt-3 text-xs font-semibold text-spark hover:underline"
+            >
+              {showPrevious ? 'Hide' : 'Show'} {previous.length} previous
+            </button>
+            {showPrevious && (
+              <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto">{previous.map(renderCapsule)}</ul>
+            )}
+          </>
         )}
         {hiddenCount > 0 && (
           <p className="mt-2 text-[11px] text-muted">

@@ -1,16 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmptySummary, type ContextCapsule } from '@contextbridge/shared';
 import {
-  clearStoredCapsules,
   countHiddenCapsules,
-  deleteStoredCapsule,
+  deleteStoredCapsules,
+  getActiveGmail,
   getGeminiApiKey,
   getStoredCapsules,
   getDeletedCapsules,
-  removeCapsulesFromDisk,
   saveIfNewer,
   saveStoredCapsule,
   setActiveGmail,
+  splitBySession,
+  startBrowserSession,
+  upgradeStorage,
 } from './chrome-storage';
 
 const capsule = (id: string, extra: Partial<ContextCapsule> = {}): ContextCapsule => ({
@@ -39,42 +41,53 @@ describe('chrome-storage', () => {
 
   describe('inside the extension', () => {
     let local: ReturnType<typeof fakeArea>;
-    let session: ReturnType<typeof fakeArea>;
     beforeEach(() => {
       local = fakeArea();
-      session = fakeArea();
-      vi.stubGlobal('chrome', { runtime: { id: 'ext' }, storage: { local, session } });
+      vi.stubGlobal('chrome', { runtime: { id: 'ext' }, storage: { local } });
     });
     afterEach(() => vi.unstubAllGlobals());
 
-    it('never writes a capsule to disk', async () => {
+    it('keeps a profile and its capsules after a browser restart', async () => {
+      await setActiveGmail('one@gmail.com');
       await saveStoredCapsule(capsule('a'));
-      expect(Object.keys(local.data)).toEqual([]);
-      expect(await getStoredCapsules()).toHaveLength(1);
+      await startBrowserSession();
+      expect(await getActiveGmail()).toBe('one@gmail.com');
+      expect((await getStoredCapsules('one@gmail.com')).map((c) => c.id)).toEqual(['a']);
     });
 
-    it('moves capsules from older versions off the disk and keeps them for this session', async () => {
+    it('erases only capsules without a profile at a browser start', async () => {
+      await saveStoredCapsule(capsule('nobody'));
+      await saveStoredCapsule(capsule('mine', { ownerEmail: 'one@gmail.com' }));
+      await startBrowserSession();
+      expect((await getStoredCapsules('one@gmail.com')).map((c) => c.id)).toEqual(['mine']);
+    });
+
+    it('gives capsules saved before choosing a profile to that profile', async () => {
+      await saveStoredCapsule(capsule('a'));
+      await setActiveGmail('one@gmail.com');
+      await startBrowserSession();
+      expect((await getStoredCapsules('one@gmail.com'))[0].ownerEmail).toBe('one@gmail.com');
+    });
+
+    it('separates this session from earlier ones', async () => {
+      await startBrowserSession();
+      const now = new Date(Date.now() + 1000).toISOString();
+      const split = await splitBySession([capsule('old'), capsule('new', { createdAt: now })]);
+      expect(split.current.map((c) => c.id)).toEqual(['new']);
+      expect(split.previous.map((c) => c.id)).toEqual(['old']);
+    });
+
+    it('upgrades the single array of the oldest versions', async () => {
       local.data.contextbridge_capsules = [capsule('a')];
-      local.data['contextbridge_capsule:b'] = capsule('b');
-      await removeCapsulesFromDisk({ keepForSession: true });
-      expect(Object.keys(local.data)).toEqual([]);
-      expect((await getStoredCapsules()).map((c) => c.id).sort()).toEqual(['a', 'b']);
+      await upgradeStorage();
+      expect(Object.keys(local.data)).toEqual(['contextbridge_capsule:a']);
     });
 
-    it('only erases them after a browser start, and keeps settings', async () => {
-      local.data['contextbridge_capsule:b'] = capsule('b');
-      local.data.contextbridge_gemini_api_key = 'key';
-      await removeCapsulesFromDisk({ keepForSession: false });
-      expect(Object.keys(local.data)).toEqual(['contextbridge_gemini_api_key']);
-      expect(await getStoredCapsules()).toEqual([]);
-    });
-
-    it('clears everything, records the deletions, and older copies cannot come back', async () => {
+    it('deletes, records the deletions, and older copies cannot come back', async () => {
       await saveStoredCapsule(capsule('a'));
       await saveStoredCapsule(capsule('b'));
-      expect(await clearStoredCapsules(null)).toEqual([]);
-      expect(await getStoredCapsules(null)).toEqual([]);
-      expect((await getDeletedCapsules()).map((d) => d.id).sort()).toEqual(['a', 'b']);
+      expect((await deleteStoredCapsules(['a'], null)).map((c) => c.id)).toEqual(['b']);
+      expect((await getDeletedCapsules()).map((d) => d.id)).toEqual(['a']);
       expect(await saveIfNewer(capsule('a'))).toBe(false);
     });
 
@@ -83,20 +96,20 @@ describe('chrome-storage', () => {
       expect(await getStoredCapsules()).toHaveLength(2);
     });
 
-    it('never shows or clears another profile\'s capsules', async () => {
+    it('never shows or deletes another profile\'s capsules', async () => {
       await setActiveGmail('One@gmail.com');
       await saveStoredCapsule(capsule('mine'));
       await saveStoredCapsule(capsule('other', { ownerEmail: 'two@gmail.com' }));
       expect((await getStoredCapsules('one@gmail.com')).map((c) => c.id)).toEqual(['mine']);
       expect(await getStoredCapsules(null)).toEqual([]);
       expect(await countHiddenCapsules(null)).toBe(2);
-      await clearStoredCapsules('one@gmail.com');
+      await deleteStoredCapsules(['mine', 'other'], 'one@gmail.com');
       expect((await getStoredCapsules('two@gmail.com')).map((c) => c.id)).toEqual(['other']);
     });
 
     it('reports a failed save instead of pretending it worked', async () => {
-      session.set.mockRejectedValueOnce(new Error('Session storage quota bytes exceeded'));
-      await expect(saveStoredCapsule(capsule('a'))).rejects.toThrow('session is full');
+      local.set.mockRejectedValueOnce(new Error('Session storage quota bytes exceeded'));
+      await expect(saveStoredCapsule(capsule('a'))).rejects.toThrow('no storage space');
     });
 
     it('does not replace a newer copy with an older one', async () => {

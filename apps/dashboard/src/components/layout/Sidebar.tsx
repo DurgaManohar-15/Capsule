@@ -77,8 +77,7 @@ export function Sidebar() {
       </nav>
 
       <p className="hidden px-5 pb-6 text-[13px] leading-relaxed text-rail-muted lg:block">
-        Capsules are kept for this browser session only. Closing the browser erases them. Export the
-        ones you want to keep.
+        Capsules stay on this computer for your account until you delete them.
       </p>
     </aside>
   );

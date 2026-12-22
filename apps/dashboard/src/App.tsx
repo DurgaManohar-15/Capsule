@@ -23,6 +23,7 @@ function useStartScreen(): 'waiting' | 'login' | 'dashboard' {
   const authError = useCapsuleStore((s) => s.authError);
   const loginRequested = useCapsuleStore((s) => s.loginRequested);
   const extensionProfile = useCapsuleStore((s) => s.extensionProfile);
+  const isGoogle = useCapsuleStore((s) => Boolean(s.supabaseAccessToken));
   const continueWithoutAccount = useCapsuleStore((s) => s.continueWithoutAccount);
   const [extensionChecked, setExtensionChecked] = useState(false);
   const [waitedLong, setWaitedLong] = useState(false);
@@ -30,9 +31,14 @@ function useStartScreen(): 'waiting' | 'login' | 'dashboard' {
   useEffect(() => {
     const onReady = (event: MessageEvent) => {
       if (event.source !== window || event.origin !== window.location.origin) return;
-      if (event.data?.type !== 'CONTEXTBRIDGE_EXT_READY') return;
-      const { profile } = event.data;
-      useCapsuleStore.setState({ extensionProfile: typeof profile === 'string' ? profile : null });
+      const { type, profile } = event.data ?? {};
+      if (type === 'CONTEXTBRIDGE_EXT_GONE') {
+        useCapsuleStore.setState({
+          error: 'The ContextBridge extension was updated. Refresh this page to reconnect it.',
+        });
+      }
+      if (type !== 'CONTEXTBRIDGE_EXT_READY' && type !== 'CONTEXTBRIDGE_EXT_PROFILE') return;
+      useCapsuleStore.getState().setExtensionProfile(typeof profile === 'string' ? profile : null);
       setExtensionChecked(true);
     };
     window.addEventListener('message', onReady);
@@ -47,10 +53,16 @@ function useStartScreen(): 'waiting' | 'login' | 'dashboard' {
   }, []);
 
   const enter =
-    !currentUserEmail && !isAuthLoading && !authError && !loginRequested && Boolean(extensionProfile);
+    !isGoogle &&
+    !isAuthLoading &&
+    !authError &&
+    !loginRequested &&
+    Boolean(extensionProfile) &&
+    currentUserEmail !== extensionProfile;
   useEffect(() => {
-    if (enter) void continueWithoutAccount();
-  }, [enter, continueWithoutAccount]);
+    // Read again: the profile may have been signed out since this was rendered.
+    if (enter && useCapsuleStore.getState().extensionProfile) void continueWithoutAccount();
+  }, [enter, extensionProfile, continueWithoutAccount]);
 
   if (currentUserEmail) return 'dashboard';
   if (authError || loginRequested) return 'login';
@@ -65,6 +77,7 @@ export function App() {
   const mergeCapsules = useCapsuleStore((s) => s.mergeCapsules);
   const applyDeletions = useCapsuleStore((s) => s.applyDeletions);
   const reload = useCapsuleStore((s) => s.reload);
+  const isGoogle = useCapsuleStore((s) => Boolean(s.supabaseAccessToken));
   const activeNav = useCapsuleStore((s) => s.activeNav);
   const theme = useCapsuleStore((s) => s.theme);
 
@@ -72,15 +85,17 @@ export function App() {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
 
+  // Once only. Later changes arrive as events; reading the saved login again right after another
+  // tab signed out can still find it and sign this tab back in.
   useEffect(() => {
     void initialize();
-  }, [initialize, currentUserEmail]);
+  }, [initialize]);
 
   // Listen for capsules bridged from the ContextBridge Chrome extension
   useEffect(() => {
     if (!currentUserEmail) return;
-    const isLocal = currentUserEmail === LOCAL_PROFILE;
-    const announce = () => extensionBridge.announce(isLocal ? null : currentUserEmail);
+    const owner = currentUserEmail === LOCAL_PROFILE ? null : currentUserEmail;
+    const announce = () => extensionBridge.announce(isGoogle ? currentUserEmail : null);
 
     const receive = async (incoming: unknown[], deleted: unknown, browserSession: unknown) => {
       await eraseIfBrowserWasClosed();
@@ -93,9 +108,15 @@ export function App() {
       const own = incoming
         .map((raw) => validateCapsuleImport(raw).capsule)
         .filter((c): c is ContextCapsule => Boolean(c))
-        .filter((c) => isLocal || !c.ownerEmail || c.ownerEmail === currentUserEmail);
+        .filter((c) => !c.ownerEmail || c.ownerEmail === owner);
       const plan = await mergeCapsules(own);
       plan.sendBack.forEach(extensionBridge.upsert);
+      // Capsules only the dashboard has, for example imported while the extension was off.
+      const known = new Set(own.map((c) => c.id));
+      const state = useCapsuleStore.getState();
+      if (state.currentUserEmail === currentUserEmail) {
+        state.capsules.filter((c) => !known.has(c.id)).forEach(extensionBridge.upsert);
+      }
       if (plan.deleteRemote.length > 0) extensionBridge.remove(plan.deleteRemote);
     };
 
@@ -107,7 +128,9 @@ export function App() {
         announce();
       } else if (
         event.data?.type === 'CONTEXTBRIDGE_EXT_CAPSULES_SYNC' &&
-        Array.isArray(event.data.capsules)
+        Array.isArray(event.data.capsules) &&
+        // Sent just before a profile switch: meant for someone else.
+        (event.data.owner ?? null) === owner
       ) {
         const { capsules, deleted, browserSession } = event.data;
         queue = queue
@@ -124,7 +147,7 @@ export function App() {
     // Whichever side starts last begins the exchange, so load order does not matter.
     announce();
     return () => window.removeEventListener('message', handleMessage);
-  }, [currentUserEmail, mergeCapsules, applyDeletions, reload]);
+  }, [currentUserEmail, isGoogle, mergeCapsules, applyDeletions, reload]);
 
   if (screen === 'waiting') {
     return (

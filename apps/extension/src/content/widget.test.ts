@@ -71,7 +71,12 @@ describe('capsule panel', () => {
       set: async (items: object) => void Object.assign(session, items),
       remove: async (keys: string | string[]) => [keys].flat().forEach((k) => delete session[k]),
     };
-    vi.stubGlobal('chrome', { runtime: { id: 'x' }, storage: { local: area, session: area } });
+    session.contextbridge_session_start = '2026-12-22T08:00:00Z';
+    session['contextbridge_capsule:old'] = {
+      id: 'old', title: 'Old chat', sourcePlatform: 'claude', messageCount: 3,
+      createdAt: '2026-12-20T09:00:00Z', updatedAt: '2026-12-22T09:00:00Z',
+    };
+    vi.stubGlobal('chrome', { runtime: { id: 'x' }, storage: { local: area } });
     document.body.innerHTML = '<form><textarea id="prompt-textarea"></textarea><div><button>Send</button></div></form>';
     new InPageCapsuleWidget(new ChatGPTAdapter()).mount();
     document.getElementById('contextbridge-inline-root')!.shadowRoot!.querySelector('button')!.click();
@@ -82,13 +87,23 @@ describe('capsule panel', () => {
   it('Clear All asks, can be cancelled, then really deletes everything', async () => {
     expect(panel()!.querySelectorAll('.cb-item')).toHaveLength(2);
     await click('.cb-text-btn');
-    expect(panel()!.textContent).toContain('Delete all 2 capsules?');
+    expect(panel()!.textContent).toContain('Delete all 2 capsules from this session?');
     await click('.cb-cancel');
     expect(panel()!.querySelectorAll('.cb-item')).toHaveLength(2);
     await click('.cb-text-btn');
     await click('.cb-clear-yes');
     expect(panel()!.querySelectorAll('.cb-item')).toHaveLength(0);
     expect(panel()!.textContent).toContain('0 capsules');
-    expect(Object.keys(session).some((k) => k.startsWith('contextbridge_capsule:'))).toBe(false);
+    const left = Object.keys(session).filter((k) => k.startsWith('contextbridge_capsule:'));
+    expect(left).toEqual(['contextbridge_capsule:old']);
+  });
+
+  it('hides earlier sessions until asked', async () => {
+    expect(panel()!.textContent).not.toContain('Old chat');
+    expect(panel()!.textContent).toContain('Show 1 previous');
+    await click('.cb-previous');
+    expect(panel()!.textContent).toContain('Old chat');
+    await click('.cb-previous');
+    expect(panel()!.textContent).not.toContain('Old chat');
   });
 });

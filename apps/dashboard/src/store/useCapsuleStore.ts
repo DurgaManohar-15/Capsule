@@ -5,8 +5,8 @@ import {
   type AIPlatform,
   type ContextCapsule,
 } from '@contextbridge/shared';
-import { eraseIfBrowserWasClosed, LOCAL_MODE_KEY } from '@/lib/browser-session';
-import { deleteCapsules, getAllCapsules, getTombstones, saveCapsules } from '@/lib/db';
+import { eraseIfBrowserWasClosed, LOCAL_MODE_KEY, LOCAL_PROFILE } from '@/lib/browser-session';
+import { adoptCapsules, deleteCapsules, getAllCapsules, getTombstones, saveCapsules } from '@/lib/db';
 import { extensionBridge } from '@/lib/extension-bridge';
 import { planMerge, type MergePlan } from '@/lib/merge';
 import { getSupabaseClient } from '@/lib/supabase';
@@ -14,8 +14,8 @@ import { getSupabaseClient } from '@/lib/supabase';
 export type NavSection = 'overview' | 'all' | 'favorites' | 'recent' | 'settings';
 export type ThemeMode = 'light' | 'dark';
 
-/** Owner of capsules when the dashboard is used without an account. */
-export const LOCAL_PROFILE = 'local@this-browser';
+export { LOCAL_PROFILE };
+
 
 const isLocalMode = () =>
   typeof localStorage !== 'undefined' && localStorage.getItem(LOCAL_MODE_KEY) === '1';
@@ -52,9 +52,16 @@ interface CapsuleState {
 
   initialize: () => Promise<void>;
   loginWithGoogle: () => Promise<void>;
-  /** Opens the dashboard without an account. Only cloud sync needs one. */
+  /**
+   * Opens the dashboard without Google, as the extension's profile if there is one.
+   * Only cloud sync needs a Google account.
+   */
   continueWithoutAccount: () => Promise<void>;
+  /** Shows the sign-in screen without leaving the profile. */
+  requestLogin: () => void;
   logout: () => Promise<void>;
+  /** The extension reported its profile, or that there is none. */
+  setExtensionProfile: (profile: string | null) => void;
   setActiveNav: (nav: NavSection) => void;
   setSearchQuery: (query: string) => void;
   setPlatformFilter: (platform: AIPlatform | 'all') => void;
@@ -129,9 +136,10 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
   theme: getInitialTheme(),
 
   continueWithoutAccount: async () => {
-    setLocalMode(true);
+    const owner = get().extensionProfile ?? LOCAL_PROFILE;
+    setLocalMode(owner === LOCAL_PROFILE);
     set({
-      currentUserEmail: LOCAL_PROFILE,
+      currentUserEmail: owner,
       supabaseAccessToken: null,
       authError: null,
       isAuthLoading: false,
@@ -141,7 +149,9 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
     });
     try {
       await eraseIfBrowserWasClosed();
-      set({ capsules: await getAllCapsules(LOCAL_PROFILE), isLoading: false });
+      if (owner !== LOCAL_PROFILE) await adoptCapsules(LOCAL_PROFILE, owner);
+      const capsules = await getAllCapsules(owner);
+      if (get().currentUserEmail === owner) set({ capsules, isLoading: false });
     } catch (err) {
       set({
         isLoading: false,
@@ -150,13 +160,33 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
     }
   },
 
+  requestLogin: () => {
+    setLocalMode(false);
+    set({
+      loginRequested: true,
+      currentUserEmail: null,
+      capsules: [],
+      selectedCapsuleId: null,
+      searchQuery: '',
+    });
+  },
+
+  setExtensionProfile: (profile) => {
+    const { extensionProfile: before, supabaseAccessToken, currentUserEmail } = get();
+    set({ extensionProfile: profile });
+    // Signed out in the popup or in another tab.
+    if (!profile && before && !supabaseAccessToken && currentUserEmail === before) {
+      set({ currentUserEmail: null, capsules: [], selectedCapsuleId: null });
+    }
+  },
+
   initialize: async () => {
-    // Before the saved login is read. A failure is reported when the capsules are loaded.
+    // Before the saved mode is read. A failure is reported when the capsules are loaded.
     eraseIfBrowserWasClosed().catch(() => {});
     const supabase = getSupabaseClient();
     if (!supabase) {
       if (isLocalMode()) {
-        if (get().currentUserEmail !== LOCAL_PROFILE) await get().continueWithoutAccount();
+        if (!get().currentUserEmail) await get().continueWithoutAccount();
         return;
       }
       set({ isAuthLoading: false, isLoading: false });
@@ -168,12 +198,13 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
       accessToken: string | undefined,
     ) => {
       if (!email || !accessToken) {
+        // Already inside with the extension's profile or as a guest.
+        if (get().currentUserEmail && !get().supabaseAccessToken) return;
         if (isLocalMode()) {
-          if (get().currentUserEmail !== LOCAL_PROFILE) await get().continueWithoutAccount();
+          await get().continueWithoutAccount();
           return;
         }
-        // Signed out in another tab: the extension has forgotten the profile too.
-        if (get().currentUserEmail) set({ extensionProfile: null });
+        // If Google's login was lost by itself, the extension's profile keeps the user inside.
         set({
           currentUserEmail: null,
           supabaseAccessToken: null,
@@ -185,7 +216,7 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
       }
 
       if (!isValidGmailAddress(email)) {
-        await supabase.auth.signOut();
+        await supabase.auth.signOut({ scope: 'local' });
         set({
           currentUserEmail: null,
           supabaseAccessToken: null,
@@ -204,6 +235,7 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
         supabaseAccessToken: accessToken,
         authError: null,
         isAuthLoading: false,
+        loginRequested: false,
         // A token refresh for the same account must not blank the screen.
         isLoading: get().currentUserEmail !== normalized || get().capsules.length === 0,
         error: null,
@@ -211,8 +243,9 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
 
       try {
         await eraseIfBrowserWasClosed();
+        await adoptCapsules(LOCAL_PROFILE, normalized);
         const capsules = await getAllCapsules(normalized);
-        set({ capsules, isLoading: false });
+        if (get().currentUserEmail === normalized) set({ capsules, isLoading: false });
       } catch (err) {
         set({
           isLoading: false,
@@ -282,16 +315,13 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
   },
 
   logout: async () => {
-    const wasLocal = get().currentUserEmail === LOCAL_PROFILE;
+    const isGoogle = Boolean(get().supabaseAccessToken);
     setLocalMode(false);
-    const supabase = getSupabaseClient();
-    if (supabase && !wasLocal) {
-      await supabase.auth.signOut();
-    }
-    extensionBridge.signedOut(wasLocal);
+    // First, so other tabs do not fall back to the profile that is being left.
+    extensionBridge.signedOut();
+    set({ loginRequested: true, extensionProfile: null });
+    if (isGoogle) await getSupabaseClient()?.auth.signOut({ scope: 'local' });
     set({
-      loginRequested: true,
-      ...(wasLocal ? {} : { extensionProfile: null }),
       currentUserEmail: null,
       supabaseAccessToken: null,
       capsules: [],
