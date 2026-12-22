@@ -17,7 +17,9 @@ export function SettingsPage() {
   const clearLocalData = useCapsuleStore((s) => s.clearLocalData);
   const [confirmClear, setConfirmClear] = useState(false);
 
-  const [apiUrl, setApiUrl] = useState('http://localhost:8000');
+  const [apiUrl, setApiUrl] = useState<string>(
+    import.meta.env.VITE_API_URL || 'http://localhost:8000',
+  );
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<{
     type: 'success' | 'error';

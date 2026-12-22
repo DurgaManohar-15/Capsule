@@ -17,9 +17,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const extension = path.join(root, 'apps/extension/dist');
 const fixture = (name) => readFileSync(path.join(root, 'e2e/fixtures', name), 'utf8');
 const step = (text) => console.log(`ok - ${text}`);
+/** Set this and build with the same VITE_DASHBOARD_URL to test the production build. */
+const DASHBOARD = process.env.E2E_DASHBOARD_URL || 'http://localhost:5173';
 const EMAIL = 'tester@gmail.com';
 
-const dashboard = spawn(process.execPath, [path.join(root, 'node_modules/vite/bin/vite.js'), '--port', '5173', '--strictPort'], {
+const dashboard = spawn(process.execPath, [path.join(root, 'node_modules/vite/bin/vite.js'), ...(process.env.E2E_DASHBOARD_URL ? ['preview'] : []), '--port', new URL(DASHBOARD).port, '--strictPort'], {
   cwd: path.join(root, 'apps/dashboard'),
   env: { ...process.env, VITE_SUPABASE_URL: 'https://e2e.supabase.co', VITE_SUPABASE_ANON_KEY: 'e2e' },
   stdio: 'ignore',
@@ -97,7 +99,7 @@ try {
   await context.route('https://e2e.supabase.co/**', (route) => route.fulfill({ status: 200, json: {} }));
   const openDashboard = async (query = '') => {
     const tab = await context.newPage();
-    await tab.goto(`http://localhost:5173/${query}`);
+    await tab.goto(`${DASHBOARD}/${query}`);
     return tab;
   };
   const googleButton = (tab) => tab.getByRole('button', { name: 'Sign in with Google' });
@@ -121,7 +123,7 @@ try {
       if (document.body?.innerText.includes('Sign in with Google')) window.sawLogin = true;
     }).observe(document, { childList: true, subtree: true });
   });
-  await until(async () => (await fetch('http://localhost:5173')).ok, 'dashboard server', 30_000);
+  await until(async () => (await fetch(DASHBOARD)).ok, 'dashboard server', 30_000);
   await watchForLogin();
   const page = await openDashboard();
   await signIn(page);

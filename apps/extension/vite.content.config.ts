@@ -2,6 +2,8 @@ import path from 'node:path';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  // The first build already copied it and set the dashboard's address in the manifest.
+  publicDir: false,
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

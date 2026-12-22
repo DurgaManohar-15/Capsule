@@ -42,6 +42,13 @@ Open `http://localhost:5173` in your browser.
    .venv/Scripts/python.exe -m uvicorn app.main:app --reload --port 8000
    ```
 
+## Deploy
+
+1. **Dashboard (Vercel):** import the repository at vercel.com/new and keep the root directory as it is; `vercel.json` has the build settings. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as environment variables.
+2. **Google sign-in:** add the dashboard's address to Supabase (Authentication, URL Configuration, Redirect URLs) and to the Google client's authorised JavaScript origins.
+3. **Extension:** put `VITE_DASHBOARD_URL=https://your-dashboard.vercel.app` in `apps/extension/.env.production` and run `npm run build:extension`. The extension then talks to that address only.
+4. **Cloud sync (optional, Render):** create a Blueprint from `render.yaml`, then set `VITE_API_URL` in Vercel to its address and redeploy.
+
 ## Verification
 
 Run all TypeScript builds, typechecks, and unit/integration tests:

@@ -31,8 +31,8 @@ import {
   setActiveGmail,
   setGeminiApiKey,
 } from '@/storage/chrome-storage';
+import { DASHBOARD_ORIGIN } from '@/config';
 
-const DEFAULT_DASHBOARD_URL = 'http://localhost:5173';
 
 interface PageResponse {
   ok: boolean;
@@ -213,9 +213,9 @@ export function Popup() {
 
   const handleOpenDashboard = () => {
     if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
-      void chrome.tabs.create({ url: DEFAULT_DASHBOARD_URL });
+      void chrome.tabs.create({ url: DASHBOARD_ORIGIN });
     } else {
-      window.open(DEFAULT_DASHBOARD_URL, '_blank', 'noopener,noreferrer');
+      window.open(DASHBOARD_ORIGIN, '_blank', 'noopener,noreferrer');
     }
   };
 

@@ -2,7 +2,8 @@ import { detectPlatformFromUrl } from '@contextbridge/shared';
 import { deleteLegacyDatabase } from '../storage/indexeddb';
 import { findAdapter } from './adapters';
 import { captureAndSave, describeCapture } from './capture-session';
-import { DASHBOARD_ORIGIN, initDashboardBridge } from './dashboard-bridge';
+import { DASHBOARD_ORIGIN } from '../config';
+import { initDashboardBridge } from './dashboard-bridge';
 import { transferPrompt, TRANSFER_MESSAGES } from './transfer';
 import { InPageCapsuleWidget } from './widget';
 

@@ -1,0 +1,20 @@
+# Optional: the cloud sync server. The dashboard and extension work without it.
+services:
+  - type: web
+    name: contextbridge-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      # The dashboard's address, for example https://your-dashboard.vercel.app
+      - key: CORS_ORIGINS
+        sync: false

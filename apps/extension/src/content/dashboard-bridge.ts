@@ -14,7 +14,6 @@ import {
 
 /** The dashboard's owner name for capsules that belong to no profile. */
 const NO_PROFILE = 'local@this-browser';
-export const DASHBOARD_ORIGIN = 'http://localhost:5173';
 
 /**
  * Two-way link with the dashboard page. The dashboard says who is signed in, receives that
