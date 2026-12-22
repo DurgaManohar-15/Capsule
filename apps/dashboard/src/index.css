@@ -4,53 +4,107 @@
 
 @layer base {
   :root {
-    /* ContextBridge Light Palette */
-    --background: 210 40% 98%;          /* #F8FAFC */
-    --foreground: 221 38% 15%;          /* #172033 */
-    --card: 0 0% 100%;                  /* #FFFFFF */
-    --card-foreground: 221 38% 15%;     /* #172033 */
-    --popover: 0 0% 100%;               /* #FFFFFF */
-    --popover-foreground: 221 38% 15%;  /* #172033 */
-    --primary: 231 100% 64%;            /* #465FFF */
+    /* Cool paper, ink navy, one electric blue. The rail stays dark in both themes. */
+    --background: 217 44% 97%;
+    --foreground: 221 63% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 221 63% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 221 63% 12%;
+    --primary: 227 100% 56%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 210 40% 96%;
-    --secondary-foreground: 221 38% 15%;
-    --muted: 210 40% 96%;
-    --muted-foreground: 215 16% 47%;    /* #64748B */
-    --accent: 210 40% 96%;
-    --accent-foreground: 221 38% 15%;
-    --destructive: 0 84% 60%;
+    --secondary: 216 40% 93%;
+    --secondary-foreground: 221 63% 12%;
+    --muted: 216 40% 94%;
+    --muted-foreground: 217 20% 38%;
+    --accent: 216 44% 93%;
+    --accent-foreground: 221 63% 12%;
+    --destructive: 351 69% 45%;
     --destructive-foreground: 0 0% 100%;
-    --border: 214 32% 91%;              /* #E2E8F0 */
-    --input: 214 32% 91%;               /* #E2E8F0 */
-    --ring: 231 100% 64%;               /* #465FFF */
-    --success: 142 76% 36%;             /* #16A34A */
-    --warning: 32 95% 44%;              /* #D97706 */
-    --radius: 0.5rem;
+    --border: 216 35% 88%;
+    --input: 216 30% 80%;
+    --ring: 195 100% 36%;
+    --spark: 195 100% 32%;
+    --success: 154 83% 26%;
+    --warning: 36 100% 32%;
+    --rail: 220 62% 11%;
+    --rail-foreground: 214 80% 96%;
+    --rail-muted: 216 32% 70%;
+    --rail-active: 219 48% 19%;
+    --radius: 0.75rem;
   }
 
   .dark {
-    --background: 222 47% 7%;           /* #0A0F1A */
-    --foreground: 210 40% 96%;          /* #F1F5F9 */
-    --card: 222 38% 11%;                /* #111827 */
-    --card-foreground: 210 40% 96%;
-    --popover: 222 38% 11%;
-    --popover-foreground: 210 40% 96%;
-    --primary: 231 100% 67%;            /* #576DFF */
+    --background: 220 60% 7%;
+    --foreground: 214 80% 95%;
+    --card: 219 53% 10.5%;
+    --card-foreground: 214 80% 95%;
+    --popover: 219 50% 13%;
+    --popover-foreground: 214 80% 95%;
+    --primary: 226 100% 62%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 217 33% 16%;
-    --secondary-foreground: 210 40% 96%;
-    --muted: 217 33% 16%;
-    --muted-foreground: 215 20% 65%;    /* #94A3B8 */
-    --accent: 217 33% 16%;
-    --accent-foreground: 210 40% 96%;
-    --destructive: 0 63% 45%;
+    --secondary: 218 42% 18%;
+    --secondary-foreground: 214 80% 95%;
+    --muted: 218 42% 16%;
+    --muted-foreground: 216 28% 70%;
+    --accent: 218 42% 18%;
+    --accent-foreground: 214 80% 95%;
+    --destructive: 351 70% 48%;
     --destructive-foreground: 0 0% 100%;
-    --border: 217 33% 18%;              /* #1E293B */
-    --input: 217 33% 18%;
-    --ring: 231 100% 67%;
-    --success: 142 70% 45%;
-    --warning: 38 92% 50%;
+    --border: 218 38% 20%;
+    --input: 218 34% 28%;
+    --ring: 193 100% 65%;
+    --spark: 193 100% 65%;
+    --success: 152 65% 60%;
+    --warning: 40 100% 70%;
+    --rail: 220 62% 5.5%;
+    --rail-active: 219 45% 15%;
+  }
+}
+
+/* Light running along the edge of whatever is hovered, echoing the capture animation. */
+@property --edge-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.edge-light {
+  position: relative;
+}
+.edge-light::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms ease;
+  background: conic-gradient(
+    from var(--edge-angle),
+    transparent 0 58%,
+    hsl(var(--primary)) 72%,
+    #38d5ff 86%,
+    #fff 90%,
+    transparent 94%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.edge-light:hover::before,
+.edge-light:focus-within::before {
+  opacity: 1;
+  animation: edge-run 2.4s linear infinite;
+}
+@keyframes edge-run {
+  to {
+    --edge-angle: 360deg;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .edge-light::before {
+    animation: none !important;
   }
 }
 

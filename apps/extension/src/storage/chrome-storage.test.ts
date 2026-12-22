@@ -6,6 +6,8 @@ import {
   deleteStoredCapsule,
   getGeminiApiKey,
   getStoredCapsules,
+  getDeletedCapsules,
+  removeCapsulesFromDisk,
   saveIfNewer,
   saveStoredCapsule,
   setActiveGmail,
@@ -37,18 +39,43 @@ describe('chrome-storage', () => {
 
   describe('inside the extension', () => {
     let local: ReturnType<typeof fakeArea>;
+    let session: ReturnType<typeof fakeArea>;
     beforeEach(() => {
       local = fakeArea();
-      vi.stubGlobal('chrome', { runtime: { id: 'ext' }, storage: { local, session: fakeArea() } });
+      session = fakeArea();
+      vi.stubGlobal('chrome', { runtime: { id: 'ext' }, storage: { local, session } });
     });
     afterEach(() => vi.unstubAllGlobals());
 
-    it('moves capsules saved by older versions and lets them be deleted for good', async () => {
-      local.data.contextbridge_capsules = [capsule('a'), capsule('b')];
+    it('never writes a capsule to disk', async () => {
+      await saveStoredCapsule(capsule('a'));
+      expect(Object.keys(local.data)).toEqual([]);
+      expect(await getStoredCapsules()).toHaveLength(1);
+    });
+
+    it('moves capsules from older versions off the disk and keeps them for this session', async () => {
+      local.data.contextbridge_capsules = [capsule('a')];
+      local.data['contextbridge_capsule:b'] = capsule('b');
+      await removeCapsulesFromDisk({ keepForSession: true });
+      expect(Object.keys(local.data)).toEqual([]);
       expect((await getStoredCapsules()).map((c) => c.id).sort()).toEqual(['a', 'b']);
-      expect(local.data).not.toHaveProperty('contextbridge_capsules');
-      await deleteStoredCapsule('a');
-      expect((await getStoredCapsules()).map((c) => c.id)).toEqual(['b']);
+    });
+
+    it('only erases them after a browser start, and keeps settings', async () => {
+      local.data['contextbridge_capsule:b'] = capsule('b');
+      local.data.contextbridge_gemini_api_key = 'key';
+      await removeCapsulesFromDisk({ keepForSession: false });
+      expect(Object.keys(local.data)).toEqual(['contextbridge_gemini_api_key']);
+      expect(await getStoredCapsules()).toEqual([]);
+    });
+
+    it('clears everything, records the deletions, and older copies cannot come back', async () => {
+      await saveStoredCapsule(capsule('a'));
+      await saveStoredCapsule(capsule('b'));
+      expect(await clearStoredCapsules(null)).toEqual([]);
+      expect(await getStoredCapsules(null)).toEqual([]);
+      expect((await getDeletedCapsules()).map((d) => d.id).sort()).toEqual(['a', 'b']);
+      expect(await saveIfNewer(capsule('a'))).toBe(false);
     });
 
     it('keeps both capsules when two tabs save at the same time', async () => {
@@ -68,8 +95,8 @@ describe('chrome-storage', () => {
     });
 
     it('reports a failed save instead of pretending it worked', async () => {
-      local.set.mockRejectedValueOnce(new Error('quota exceeded'));
-      await expect(saveStoredCapsule(capsule('a'))).rejects.toThrow('quota exceeded');
+      session.set.mockRejectedValueOnce(new Error('Session storage quota bytes exceeded'));
+      await expect(saveStoredCapsule(capsule('a'))).rejects.toThrow('session is full');
     });
 
     it('does not replace a newer copy with an older one', async () => {

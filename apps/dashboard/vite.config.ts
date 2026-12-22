@@ -6,6 +6,8 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
+      // The source, so `npm run dev:dashboard` never runs against an outdated build.
+      '@contextbridge/shared': path.resolve(__dirname, '../../packages/shared/src/index.ts'),
       '@': path.resolve(__dirname, './src'),
     },
   },

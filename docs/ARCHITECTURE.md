@@ -3,7 +3,7 @@
 ## Flow
 
 ```
-AI site ── adapter ── scroll capture ── capsule engine ── chrome.storage.local
+AI site ── adapter ── scroll capture ── capsule engine ── chrome.storage.session
                                                                │
                                        dashboard bridge (two-way, same browser)
                                                                │
@@ -39,7 +39,15 @@ Status is `complete` only if both ends were reached, no step was disconnected an
 **Transfer.** `insertTextIntoInput` uses the route each editor understands, keeps the user's draft and never
 submits. `transfer.ts` reads the input box back and uses the clipboard if the text is not there.
 
-**Storage.** One `chrome.storage.local` key per capsule. Transcripts are never written to a website's origin.
+**Storage.** One `chrome.storage.session` key per capsule: memory only (about 10 MB), erased when the browser
+closes. Transcripts are never written to disk or to a website's origin. Settings such as the Gemini key stay in
+`chrome.storage.local`.
+
+**Session end in the dashboard.** `apps/dashboard/src/lib/browser-session.ts` erases IndexedDB when its session
+cookie is gone or the extension reports a new browser session. It runs the next time the dashboard opens, so the
+dashboard's copy stays on disk until then.
+
+**Scan overlay.** `scan-overlay.ts` draws the lightning border while `captureAndSave` runs.
 
 ## Dashboard bridge messages
 
@@ -49,13 +57,13 @@ All are `window.postMessage` on the dashboard's own origin.
 |---|---|---|
 | `CONTEXTBRIDGE_EXT_READY` | extension → page | The extension has started |
 | `CONTEXTBRIDGE_DASHBOARD_READY` `{email}` | page → extension | Who is signed in |
-| `CONTEXTBRIDGE_EXT_CAPSULES_SYNC` `{capsules}` | extension → page | That profile's capsules; repeated on every change |
+| `CONTEXTBRIDGE_EXT_CAPSULES_SYNC` `{capsules, deleted, browserSession}` | extension → page | That profile's capsules and deletions; repeated on every change |
 | `CONTEXTBRIDGE_DASHBOARD_UPSERT` `{capsule}` | page → extension | An edit; applied only if newer |
 | `CONTEXTBRIDGE_DASHBOARD_DELETE` `{ids}` | page → extension | Deletions |
 | `CONTEXTBRIDGE_DASHBOARD_SIGNED_OUT` | page → extension | Forget the profile |
 
 `apps/dashboard/src/lib/merge.ts` decides conflicts: the latest edit wins, and a deletion wins over any copy
-not edited after it. Deleting in the extension removes only the extension's copy.
+not edited after it. Deletions travel both ways.
 
 ## API
 

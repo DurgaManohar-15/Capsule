@@ -1,6 +1,8 @@
 import { normalizeEmail, validateCapsuleImport } from '@contextbridge/shared';
 import {
   deleteStoredCapsule,
+  getBrowserSessionId,
+  getDeletedCapsules,
   getStoredCapsules,
   onCapsulesChanged,
   saveIfNewer,
@@ -21,7 +23,12 @@ export function initDashboardBridge(): void {
 
   const pushCapsules = async () => {
     if (!email) return;
-    post({ type: 'CONTEXTBRIDGE_EXT_CAPSULES_SYNC', capsules: await getStoredCapsules(email) });
+    const [capsules, deleted, browserSession] = await Promise.all([
+      getStoredCapsules(email),
+      getDeletedCapsules(),
+      getBrowserSessionId(),
+    ]);
+    post({ type: 'CONTEXTBRIDGE_EXT_CAPSULES_SYNC', capsules, deleted, browserSession });
   };
 
   const handle = async (data: Record<string, unknown>) => {

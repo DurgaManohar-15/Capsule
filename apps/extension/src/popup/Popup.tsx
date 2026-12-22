@@ -2,12 +2,12 @@ import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
-  BookmarkPlus,
   CheckCircle2,
   Copy,
   Download,
   ExternalLink,
-  Layers,
+  Pill,
+  Zap,
   LogOut,
   MessageSquare,
   Trash2,
@@ -216,15 +216,13 @@ export function Popup() {
     <div className="flex flex-col bg-background text-foreground">
       <header className="flex items-center justify-between border-b border-border bg-surface px-4 py-3">
         <div className="flex items-center gap-2">
-          <div className="flex h-6 w-6 items-center justify-center rounded bg-primary text-white">
-            <Layers className="h-3.5 w-3.5" />
-          </div>
-          <span className="text-sm font-semibold tracking-tight">ContextBridge</span>
+          <Pill className="h-[18px] w-[18px] text-spark" aria-hidden="true" />
+          <span className="text-[15px] font-bold">ContextBridge</span>
         </div>
         <button
           type="button"
           onClick={handleOpenDashboard}
-          className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2 py-1 text-xs font-medium text-muted transition-colors hover:text-foreground"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-foreground transition-colors hover:border-spark"
         >
           Dashboard
           <ExternalLink className="h-3 w-3" />
@@ -285,11 +283,9 @@ export function Popup() {
 
       <section className="border-b border-border bg-surface p-4">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-muted">
-            Current Platform
-          </span>
+          <span className="text-xs text-muted">Open in this tab</span>
           {platformInfo ? (
-            <span className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-0.5 text-xs font-medium">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
               <span
                 className="h-2 w-2 rounded-full"
                 style={{ backgroundColor: platformInfo.accentColor }}
@@ -301,7 +297,7 @@ export function Popup() {
           )}
         </div>
 
-        <p className="mt-2 truncate text-xs font-medium text-foreground">
+        <p className="mt-1.5 truncate text-[13px] font-semibold text-foreground">
           {platformInfo
             ? conversationTitle || 'Untitled conversation'
             : 'Visit ChatGPT, Gemini, Claude, Copilot, Perplexity, DeepSeek, or Grok'}
@@ -318,22 +314,22 @@ export function Popup() {
           type="button"
           onClick={handleSaveContext}
           disabled={isSaving}
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-xs font-medium text-white transition-opacity hover:opacity-95 disabled:opacity-60"
+          className="save-button mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-3 text-[13px] font-semibold text-white disabled:cursor-progress"
         >
-          <BookmarkPlus className="h-3.5 w-3.5" />
-          {isSaving ? 'Capturing Context...' : 'Save Context'}
+          <Zap className="h-4 w-4 fill-current text-bolt" aria-hidden="true" />
+          {isSaving ? 'Reading the chat...' : 'Save this chat'}
         </button>
 
-        <p className="mt-2 text-[10px] leading-relaxed text-muted">
-          Scrolls through the whole chat when you click Save Context and stores it only in this
-          browser. You can close this popup while it runs.
+        <p className="mt-2 text-[11.5px] leading-relaxed text-muted">
+          Reads the whole chat from the start. You can close this popup while it runs. Capsules are
+          erased when you close the browser.
         </p>
 
         <div className="mt-2.5 border-t border-border pt-2">
           <button
             type="button"
             onClick={() => setShowKeyInput((prev) => !prev)}
-            className="text-[11px] font-medium text-primary hover:underline"
+            className="text-left text-xs font-semibold text-spark hover:underline"
           >
             {geminiKey ? 'Gemini AI Summary: Enabled (Edit Key)' : '+ Optional: Gemini API key (sends the chat to Google when you save)'}
           </button>
@@ -373,7 +369,7 @@ export function Popup() {
                 ? 'border-success/40 bg-success/10 text-foreground'
                 : status.type === 'info'
                   ? 'border-primary/40 bg-primary/10 text-foreground'
-                  : 'border-red-300 bg-red-50 text-red-700'
+                  : 'border-danger/40 bg-danger/10 text-danger'
             }`}
           >
             {status.type === 'success' && (
@@ -386,58 +382,75 @@ export function Popup() {
 
       <section className="p-4">
         <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-xs font-semibold text-foreground">
-            Saved Capsules ({capsules.length})
+          <h2 className="text-[13px] font-bold text-foreground">
+            Saved capsules ({capsules.length})
           </h2>
-          {capsules.length > 0 && (
+          {capsules.length > 0 && !confirmClear && (
             <button
               type="button"
-              onClick={async () => {
-                if (!confirmClear) {
-                  setConfirmClear(true);
-                  return;
-                }
-                setConfirmClear(false);
-                await clearStoredCapsules(activeGmail);
-                await refreshCapsules(activeGmail);
-              }}
-              onBlur={() => setConfirmClear(false)}
-              className={`text-[11px] hover:text-red-600 ${confirmClear ? 'font-medium text-red-600' : 'text-muted'}`}
+              onClick={() => setConfirmClear(true)}
+              className="rounded-md px-2 py-1 text-xs font-semibold text-muted hover:bg-danger/10 hover:text-danger"
             >
-              {confirmClear ? `Delete all ${capsules.length}?` : 'Clear All'}
+              Clear All
             </button>
           )}
         </div>
+        {confirmClear && capsules.length > 0 && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-danger/10 px-3 py-2 text-xs font-semibold text-danger">
+            {capsules.length === 1 ? 'Delete this capsule?' : `Delete all ${capsules.length} capsules?`}
+            <span className="flex gap-1.5">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setConfirmClear(false)}
+                className="h-7 rounded-md border border-border bg-surface px-2.5 text-foreground"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setConfirmClear(false);
+                  await clearStoredCapsules(activeGmail);
+                  await refreshCapsules(activeGmail);
+                }}
+                className="h-7 rounded-md bg-danger-solid px-2.5 text-white"
+              >
+                Delete all
+              </button>
+            </span>
+          </div>
+        )}
 
         {capsules.length === 0 ? (
-          <div className="rounded-md border border-dashed border-border bg-surface px-3 py-5 text-center">
+          <div className="rounded-xl border border-dashed border-border bg-surface px-3 py-6 text-center">
             <p className="text-xs font-medium text-foreground">No saved capsules</p>
             <p className="mt-1 text-[11px] text-muted">
               Saved conversations will appear here for one-click continuation.
             </p>
           </div>
         ) : (
-          <ul className="max-h-60 space-y-2 overflow-y-auto">
-            {capsules.slice(0, 6).map((capsule) => (
+          <ul className="max-h-64 space-y-2 overflow-y-auto">
+            {capsules.map((capsule) => (
               <li
                 key={capsule.id}
-                className="rounded-md border border-border bg-surface p-2.5"
+                className="rounded-xl border border-border bg-surface p-3 transition-colors hover:border-spark/60"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-xs font-medium text-foreground">
+                    <p className="truncate text-[13px] font-semibold text-foreground">
                       {capsule.title}
                     </p>
                     <p className="mt-0.5 flex items-center gap-1 text-[11px] text-muted">
                       <MessageSquare className="h-3 w-3" />
-                      {capsule.messageCount} msgs · {SUPPORTED_PLATFORMS[capsule.sourcePlatform]?.shortName ?? capsule.sourcePlatform}
+                      {capsule.messageCount} messages, {SUPPORTED_PLATFORMS[capsule.sourcePlatform]?.shortName ?? capsule.sourcePlatform}
                     </p>
                   </div>
                   <div className="flex items-center gap-0.5">
                     <button
                       type="button"
                       onClick={() => handleCopyPrompt(capsule)}
-                      title="Copy Continuation Prompt"
+                      title="Copy Continuation Prompt" aria-label="Copy Continuation Prompt"
                       className="rounded p-1 text-muted transition-colors hover:bg-background hover:text-foreground"
                     >
                       <Copy className="h-3.5 w-3.5" />
@@ -445,7 +458,7 @@ export function Popup() {
                     <button
                       type="button"
                       onClick={() => handleExportCapsule(capsule)}
-                      title="Export JSON"
+                      title="Export JSON" aria-label="Export JSON"
                       className="rounded p-1 text-muted transition-colors hover:bg-background hover:text-foreground"
                     >
                       <Download className="h-3.5 w-3.5" />
@@ -456,8 +469,8 @@ export function Popup() {
                         const remaining = await deleteStoredCapsule(capsule.id, activeGmail);
                         setCapsules(remaining);
                       }}
-                      title="Delete Capsule"
-                      className="rounded p-1 text-muted transition-colors hover:bg-background hover:text-red-600"
+                      title="Delete Capsule" aria-label="Delete Capsule"
+                      className="rounded p-1 text-muted transition-colors hover:bg-background hover:text-danger"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -467,7 +480,7 @@ export function Popup() {
                 <button
                   type="button"
                   onClick={() => handleContinueCapsule(capsule)}
-                  className="mt-2 flex w-full items-center justify-center gap-1.5 rounded border border-border bg-background px-2.5 py-1.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary"
+                  className="mt-2.5 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold text-foreground transition-colors hover:border-spark hover:text-spark"
                 >
                   {platformInfo
                     ? `Continue in ${platformInfo.shortName}`

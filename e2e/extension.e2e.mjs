@@ -25,11 +25,13 @@ const dashboard = spawn(process.execPath, [path.join(root, 'node_modules/vite/bi
   stdio: 'ignore',
 });
 
-const context = await chromium.launchPersistentContext(mkdtempSync(path.join(tmpdir(), 'cb-')), {
+const profile = mkdtempSync(path.join(tmpdir(), 'cb-'));
+const launch = () => chromium.launchPersistentContext(profile, {
   executablePath: process.env.CHROMIUM_PATH || undefined,
   channel: process.env.CHROMIUM_PATH ? undefined : 'chromium',
   args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
 });
+let context = await launch();
 
 const until = async (check, message, timeout = 10_000) => {
   const end = Date.now() + timeout;
@@ -42,17 +44,16 @@ const until = async (check, message, timeout = 10_000) => {
 };
 
 try {
-  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+  let worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
   const stored = () =>
     worker.evaluate(async () =>
-      Object.entries(await chrome.storage.local.get(null))
+      Object.entries(await chrome.storage.session.get(null))
         .filter(([key]) => key.startsWith('contextbridge_capsule:'))
         .map(([, value]) => value),
     );
   const html = (body) => (route) => route.fulfill({ contentType: 'text/html', body });
   await context.route('https://chatgpt.com/**', html(fixture('chatgpt.html')));
   await context.route('https://claude.ai/**', html(fixture('claude.html')));
-  await context.route('https://e2e.supabase.co/**', (route) => route.fulfill({ status: 200, json: {} }));
 
   // --- Capture ---
   const chat = await context.newPage();
@@ -65,7 +66,12 @@ try {
     });
   const before = await fromEnd();
   await chat.getByRole('button', { name: 'Save Current Conversation' }).click();
+  await chat.locator('#contextbridge-scan-root .cb-count', { hasText: 'messages' }).waitFor();
+  if (process.env.E2E_SHOTS) await chat.screenshot({ path: `${process.env.E2E_SHOTS}/scan.png` });
+  step('lightning border is shown while the chat is read');
   await chat.locator('.cb-status').waitFor({ timeout: 90_000 });
+  await chat.locator('#contextbridge-scan-root').waitFor({ state: 'detached' });
+  step('and disappears when the capsule is saved');
   const [capsule] = await until(async () => ((await stored()).length ? stored() : null), 'capsule saved');
   const expected = await chat.evaluate(() => window.expected.map(([role]) => role));
   assert.deepEqual(capsule.messages.map((m) => m.role), expected);
@@ -88,18 +94,28 @@ try {
   step('left no copy of the transcript in the website\'s own storage');
 
   // --- Dashboard ---
-  const page = await context.newPage();
-  await page.addInitScript((email) => {
-    const expires = Math.floor(Date.now() / 1000) + 36_000;
-    const part = (o) => btoa(JSON.stringify(o)).replace(/=+$/, '');
-    sessionStorage.setItem('sb-e2e-auth-token', JSON.stringify({
-      access_token: `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: 'u1', exp: expires, email })}.x`,
-      refresh_token: 'r', token_type: 'bearer', expires_in: 36_000, expires_at: expires,
-      user: { id: 'u1', email, aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01' },
-    }));
-  }, EMAIL);
+  const openDashboard = async () => {
+    await context.route('https://e2e.supabase.co/**', (route) => route.fulfill({ status: 200, json: {} }));
+    const page = await context.newPage();
+    await page.addInitScript((email) => {
+      const expires = Math.floor(Date.now() / 1000) + 36_000;
+      const part = (o) => btoa(JSON.stringify(o)).replace(/=+$/, '');
+      sessionStorage.setItem('sb-e2e-auth-token', JSON.stringify({
+        access_token: `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: 'u1', exp: expires, email })}.x`,
+        refresh_token: 'r', token_type: 'bearer', expires_in: 36_000, expires_at: expires,
+        user: { id: 'u1', email, aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01' },
+      }));
+    }, EMAIL);
+    await page.goto('http://localhost:5173');
+    return page;
+  };
   await until(async () => (await fetch('http://localhost:5173')).ok, 'dashboard server', 30_000);
-  await page.goto('http://localhost:5173');
+  const page = await openDashboard();
+  await page.getByText('Shop backend').first().waitFor();
+  if (process.env.E2E_SHOTS) {
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: `${process.env.E2E_SHOTS}/dashboard.png` });
+  }
   await page.getByText('Shop backend').first().click();
   step('capsule appeared in the dashboard');
 
@@ -142,7 +158,7 @@ try {
 
   // --- Delete ---
   await page.getByRole('button', { name: 'Back' }).click();
-  await page.getByPlaceholder(/Search titles/).fill('403 admin');
+  await page.getByPlaceholder(/Search everything/).fill('403 admin');
   await page.getByText('1 capsule', { exact: true }).waitFor();
   step('search finds words inside the transcript');
   await page.getByRole('button', { name: 'More options' }).click();
@@ -150,10 +166,51 @@ try {
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
   await until(async () => (await stored()).length === 0, 'delete reached the extension');
   await page.reload();
-  await page.getByText('No Context Capsules saved yet').waitFor();
+  await page.getByText('Nothing saved in this session').waitFor();
   await page.waitForTimeout(700);
-  await page.getByText('No Context Capsules saved yet').waitFor();
+  await page.getByText('Nothing saved in this session').waitFor();
   step('deleted capsule stays deleted');
+  // --- Clear All in the widget ---
+  await chat.bringToFront();
+  await chat.getByRole('button', { name: 'Save Current Conversation' }).click();
+  await until(async () => (await stored()).length === 1, 'saved again', 90_000);
+  await page.getByText('Shop backend').first().waitFor();
+  await chat.locator('#contextbridge-scan-root').waitFor({ state: 'detached' });
+  await chat.getByRole('button', { name: 'Clear All' }).click();
+  if (process.env.E2E_SHOTS) await chat.screenshot({ path: `${process.env.E2E_SHOTS}/clear.png` });
+  await chat.getByRole('button', { name: 'Delete all' }).click();
+  await until(async () => (await stored()).length === 0, 'clear all');
+  await page.getByText('Nothing saved in this session').waitFor();
+  await page.reload();
+  await page.waitForTimeout(900);
+  await page.getByText('Nothing saved in this session').waitFor();
+  step('Clear All empties the extension and the open dashboard, and nothing comes back');
+
+  // --- Closing the browser ---
+  await chat.getByRole('button', { name: 'Save Current Conversation' }).click();
+  await until(async () => (await stored()).length === 1, 'saved before closing', 90_000);
+  await page.getByText('Shop backend').first().waitFor();
+  assert.ok(!JSON.stringify(await worker.evaluate(() => chrome.storage.local.get(null))).includes('Shop'));
+  await context.close();
+  context = await launch();
+  worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+  assert.equal((await stored()).length, 0);
+  const again = await openDashboard();
+  await again.getByText('Nothing saved in this session').waitFor();
+  await again.waitForTimeout(900);
+  await again.getByText('Nothing saved in this session').waitFor();
+  const left = await again.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const open = indexedDB.open('contextbridge_db');
+        open.onsuccess = () => {
+          const all = open.result.transaction('capsules').objectStore('capsules').getAll();
+          all.onsuccess = () => resolve(all.result.length);
+        };
+      }),
+  );
+  assert.equal(left, 0);
+  step('closing the browser erases every capsule from the extension and the dashboard');
   console.log('\nAll end-to-end checks passed.');
 } finally {
   await context.close();

@@ -2,7 +2,6 @@ import { useDeferredValue, useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { AIPlatform } from '@contextbridge/shared';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
 import { CapsuleCard } from '@/components/capsules/CapsuleCard';
 import { CapsuleDetailView } from '@/components/capsules/CapsuleDetailView';
 import { EmptyState } from '@/components/capsules/EmptyState';
@@ -10,7 +9,7 @@ import { matchesSearch } from '@/lib/search';
 import { useCapsuleStore } from '@/store/useCapsuleStore';
 
 const PLATFORM_FILTERS: { id: AIPlatform | 'all'; label: string }[] = [
-  { id: 'all', label: 'All Platforms' },
+  { id: 'all', label: 'All' },
   { id: 'chatgpt', label: 'ChatGPT' },
   { id: 'gemini', label: 'Gemini' },
   { id: 'claude', label: 'Claude' },
@@ -68,27 +67,24 @@ export function DashboardPage() {
       });
   }, [capsules, activeNav, deferredQuery, platformFilter]);
 
-  const savedThisWeek = useMemo(() => {
-    const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    return capsules.filter((c) => Date.parse(c.createdAt) >= weekAgo).length;
+  const messageCount = useMemo(
+    () => capsules.reduce((total, c) => total + c.messageCount, 0),
+    [capsules],
+  );
+  /** Only platforms that are in use get a filter. */
+  const usedPlatforms = useMemo(() => {
+    const used = new Set(capsules.map((c) => c.sourcePlatform));
+    return PLATFORM_FILTERS.filter((f) => f.id === 'all' || used.has(f.id as AIPlatform));
   }, [capsules]);
-  const favoriteCount = useMemo(
-    () => capsules.filter((c) => c.isFavorite).length,
-    [capsules],
-  );
-  const recentlyUsedCount = useMemo(
-    () => capsules.filter((c) => Boolean(c.lastUsedAt)).length,
-    [capsules],
-  );
 
   const sectionHeading =
     activeNav === 'overview'
-      ? 'Workspace Overview'
+      ? 'This session'
       : activeNav === 'favorites'
-        ? 'Favorite Capsules'
+        ? 'Favorites'
         : activeNav === 'recent'
-          ? 'Recently Used'
-          : 'All Capsules';
+          ? 'Recently used'
+          : 'All capsules';
 
   if (selectedCapsule) {
     return (
@@ -104,54 +100,25 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {sectionHeading}
-        </h1>
-        <p className="text-xs text-muted-foreground">
-          Manage, inspect, and transfer your structured AI conversation context.
-        </p>
+      <div>
+        <h1 className="text-[28px] font-bold leading-tight text-foreground">{sectionHeading}</h1>
+        {activeNav === 'overview' && capsules.length > 0 && (
+          <p className="mt-1 text-[15px] text-muted-foreground">
+            {capsules.length} {capsules.length === 1 ? 'chat' : 'chats'} saved, {messageCount}{' '}
+            {messageCount === 1 ? 'message' : 'messages'} kept word for word.
+          </p>
+        )}
       </div>
-
-      {activeNav === 'overview' && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <Card>
-            <CardContent className="p-4">
-              <p className="text-xs font-medium text-muted-foreground">Total Capsules</p>
-              <p className="mt-1 text-2xl font-semibold text-foreground">
-                {capsules.length}
-              </p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-4">
-              <p className="text-xs font-medium text-muted-foreground">Saved This Week</p>
-              <p className="mt-1 text-2xl font-semibold text-foreground">
-                {savedThisWeek}
-              </p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-4">
-              <p className="text-xs font-medium text-muted-foreground">
-                Favorites / Recently Used
-              </p>
-              <p className="mt-1 text-2xl font-semibold text-foreground">
-                {favoriteCount} <span className="text-sm font-normal text-muted-foreground">/ {recentlyUsedCount}</span>
-              </p>
-            </CardContent>
-          </Card>
-        </div>
-      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
-          {PLATFORM_FILTERS.map((filter) => (
+          {usedPlatforms.length > 2 && usedPlatforms.map((filter) => (
             <Button
               key={filter.id}
               variant={platformFilter === filter.id ? 'default' : 'outline'}
               size="sm"
-              className="h-8 text-xs"
+              className="h-9 rounded-full px-4 text-[13px]"
+              aria-pressed={platformFilter === filter.id}
               onClick={() => setPlatformFilter(filter.id)}
             >
               {filter.label}
@@ -159,7 +126,7 @@ export function DashboardPage() {
           ))}
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">
+          <span className="text-[13px] text-muted-foreground">
             {filteredCapsules.length}{' '}
             {filteredCapsules.length === 1 ? 'capsule' : 'capsules'}
           </span>
@@ -169,7 +136,7 @@ export function DashboardPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-7 text-xs"
+                  className="h-9 text-[13px]"
                   onClick={() => setConfirmClearAll(false)}
                 >
                   Cancel
@@ -177,20 +144,20 @@ export function DashboardPage() {
                 <Button
                   variant="destructive"
                   size="sm"
-                  className="h-7 text-xs"
+                  className="h-9 text-[13px]"
                   onClick={async () => {
                     await clearLocalData();
                     setConfirmClearAll(false);
                   }}
                 >
-                  {`Delete all ${capsules.length} everywhere`}
+                  {capsules.length === 1 ? 'Delete it everywhere' : `Delete all ${capsules.length} everywhere`}
                 </Button>
               </div>
             ) : (
               <Button
                 variant="outline"
                 size="sm"
-                className="h-7 text-xs text-muted-foreground hover:text-destructive"
+                className="h-9 text-[13px] text-muted-foreground hover:text-destructive"
                 onClick={() => setConfirmClearAll(true)}
               >
                 <Trash2 className="h-3 w-3" />
@@ -209,23 +176,23 @@ export function DashboardPage() {
 
       {isLoading ? (
         <div className="rounded-lg border border-border bg-card p-8 text-center text-xs text-muted-foreground">
-          Loading local capsules...
+          Loading your capsules
         </div>
       ) : filteredCapsules.length === 0 ? (
         <EmptyState
           title={
             capsules.length === 0
-              ? 'No Context Capsules saved yet'
+              ? 'Nothing saved in this session'
               : 'No capsules match your current filters'
           }
           description={
             capsules.length === 0
-              ? 'Save a conversation from ChatGPT, Gemini, or Claude using the ContextBridge extension to continue seamlessly across platforms.'
+              ? 'Open any AI chat, click Capsule, then Save Current Conversation. It appears here straight away.'
               : 'Try clearing your search query or switching the platform filter.'
           }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
           {filteredCapsules.map((capsule) => (
             <CapsuleCard
               key={capsule.id}

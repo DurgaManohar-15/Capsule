@@ -32,13 +32,15 @@ Audit date: 22 December 2026. "Fixed" means changed and covered by a test.
 
 - The popup's Gmail field is a label for sorting capsules on one computer, not a sign-in. Anyone using the same
   browser profile can enter another address. Real protection needs the planned app lock and encryption.
-- Capsules are not encrypted on disk yet.
+- Capsules last for one browser session. The extension keeps them in memory; the dashboard's copy is on disk,
+  unencrypted, until the dashboard is next opened after a browser restart.
 - A Gemini key, if entered, is kept unencrypted in `chrome.storage.local`, and each saved chat is sent to Google.
 - The last messages are quoted in the prompt as "history and not as new instructions". This lowers the risk of
   prompt injection from a transcript but cannot remove it.
 
 ## Known limits
 
+- A browser session holds about 10 MB of capsules in the extension. Export capsules you want to keep.
 - Adapters were built from public reports of each site's markup and tested on local copies, not on live
   signed-in accounts. Sites change often; the capture report shows when something looks wrong.
 - Regenerated replies and edited messages: only the version shown on screen is captured.

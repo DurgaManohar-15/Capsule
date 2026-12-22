@@ -2,6 +2,7 @@ import type { ContextCapsule } from '@contextbridge/shared';
 import { buildCapturedCapsule } from '../capture/create-capsule';
 import { saveStoredCapsule } from '../storage/chrome-storage';
 import type { PlatformAdapter } from './adapters/types';
+import { startScanOverlay } from './scan-overlay';
 import { captureFullConversationWithScroll, type CaptureOptions } from './scroll-capture';
 
 export interface SavedCapture {
@@ -22,13 +23,23 @@ export async function captureAndSave(
 ): Promise<SavedCapture> {
   if (running) throw new Error('A capture is already running on this page.');
   running = true;
+  // Shown from here so it also appears when the capture is started from the popup.
+  const overlay = startScanOverlay();
+  let succeeded = false;
   try {
-    const extraction = await captureFullConversationWithScroll(adapter, options);
+    const extraction = await captureFullConversationWithScroll(adapter, {
+      ...options,
+      onProgress: (count) => {
+        overlay.setCount(count);
+        options.onProgress?.(count);
+      },
+    });
     if (extraction.messages.length === 0) {
       throw new Error(
         'No messages were found. Open a conversation first. If one is open, the site may have changed its layout.',
       );
     }
+    overlay.setStage('Building your capsule');
     const capsule = buildCapturedCapsule(extraction);
     // Saved before the optional AI step, so nothing is lost if that step fails or hangs.
     await saveStoredCapsule(capsule);
@@ -39,8 +50,10 @@ export async function captureAndSave(
       capsule.updatedAt = new Date().toISOString();
       await saveStoredCapsule(capsule);
     }
+    succeeded = true;
     return { capsule, usedAi: enhanced !== null };
   } finally {
+    overlay.finish(succeeded);
     running = false;
   }
 }

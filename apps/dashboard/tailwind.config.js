@@ -5,7 +5,7 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+        sans: ['Schibsted Grotesk', 'Segoe UI', 'Nirmala UI', 'system-ui', 'sans-serif'],
       },
       colors: {
         border: 'hsl(var(--border))',
@@ -40,6 +40,13 @@ export default {
         card: {
           DEFAULT: 'hsl(var(--card))',
           foreground: 'hsl(var(--card-foreground))',
+        },
+        spark: 'hsl(var(--spark))',
+        rail: {
+          DEFAULT: 'hsl(var(--rail))',
+          foreground: 'hsl(var(--rail-foreground))',
+          muted: 'hsl(var(--rail-muted))',
+          active: 'hsl(var(--rail-active))',
         },
         success: 'hsl(var(--success))',
         warning: 'hsl(var(--warning))',

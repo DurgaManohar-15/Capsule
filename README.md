@@ -6,7 +6,7 @@ ContextBridge lets you capture ongoing AI conversations from **ChatGPT**, **Goog
 
 - `packages/shared` (`@contextbridge/shared`): Core TypeScript domain contracts, JSON import/export validation, 12-section rule-based Context Capsule Engine (`generateStructuredSummary`), continuation prompt builder (`buildContinuationPrompt`), and Markdown exporter (`exportCapsuleToMarkdown`).
 - `apps/dashboard` (`@contextbridge/dashboard`): React + TypeScript + Vite + Tailwind CSS + shadcn/ui + Zustand web dashboard with local-first IndexedDB storage, search/platform filters, summary/continuation editor, preserved transcript viewer, JSON/Markdown export, and optional FastAPI + Supabase cloud sync.
-- `apps/extension` (`@contextbridge/extension`): Chrome Extension Manifest V3 with one isolated adapter per site (`src/content/adapters/`), full-chat capture with an integrity report, best-effort usage-limit detection, private `chrome.storage.local` persistence, a two-way link with the dashboard, and user-controlled prompt insertion (**never auto-submits**).
+- `apps/extension` (`@contextbridge/extension`): Chrome Extension Manifest V3 with one isolated adapter per site (`src/content/adapters/`), full-chat capture with an integrity report, best-effort usage-limit detection, session-only storage (erased when the browser closes), a two-way link with the dashboard, and user-controlled prompt insertion (**never auto-submits**).
 - `backend/`: Python + FastAPI + Pydantic + Supabase REST API and PostgreSQL Row Level Security schema (`backend/supabase/schema.sql`).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the parts work together and [docs/AUDIT_AND_ROADMAP.md](docs/AUDIT_AND_ROADMAP.md) for the audit, known limits and next phases.

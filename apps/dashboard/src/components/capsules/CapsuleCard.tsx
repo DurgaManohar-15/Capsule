@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import {
-  ArrowRight,
   Check,
+  Copy,
   Download,
   FileText,
-  MessageSquare,
   MoreHorizontal,
   Pencil,
   SlidersHorizontal,
@@ -61,10 +60,9 @@ export function CapsuleCard({
     capsule.messages[0]?.content.slice(0, 120) ||
     'No summary details added yet.';
 
-  const formattedDate = new Date(capsule.updatedAt).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
+  const savedAt = new Date(capsule.updatedAt).toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
   });
 
   const handleCopyContinuation = async () => {
@@ -83,18 +81,20 @@ export function CapsuleCard({
   };
 
   return (
-    <Card className="flex flex-col justify-between transition-colors hover:border-primary/40">
+    <Card className="edge-light flex flex-col rounded-2xl">
       <CardHeader className="pb-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex items-center gap-2">
               <PlatformBadge platform={capsule.sourcePlatform} />
-              <Badge
-                variant={capsule.status === 'completed' ? 'success' : 'secondary'}
-                className="capitalize"
-              >
-                {capsule.status}
-              </Badge>
+              {capsule.status !== 'active' && (
+                <Badge
+                  variant={capsule.status === 'completed' ? 'success' : 'secondary'}
+                  className="capitalize"
+                >
+                  {capsule.status}
+                </Badge>
+              )}
             </div>
 
             {isRenaming ? (
@@ -117,11 +117,14 @@ export function CapsuleCard({
                 </Button>
               </div>
             ) : (
-              <CardTitle
-                onClick={() => onSelect(capsule.id)}
-                className="cursor-pointer truncate pt-0.5 text-sm font-semibold hover:text-primary"
-              >
-                {capsule.title}
+              <CardTitle className="pt-1 text-base font-bold leading-snug">
+                <button
+                  type="button"
+                  onClick={() => onSelect(capsule.id)}
+                  className="line-clamp-2 text-left hover:text-spark"
+                >
+                  {capsule.title}
+                </button>
               </CardTitle>
             )}
           </div>
@@ -186,24 +189,23 @@ export function CapsuleCard({
         </div>
       </CardHeader>
 
-      <CardContent className="pb-4">
-        <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+      <CardContent className="flex-1 pb-5">
+        <p className="line-clamp-2 text-[13.5px] leading-relaxed text-muted-foreground">
           {description}
         </p>
-        <div className="mt-3 flex items-center gap-4 text-[11px] text-muted-foreground">
-          <span className="flex items-center gap-1">
-            <MessageSquare className="h-3 w-3" />
-            {capsule.messageCount} messages
-          </span>
-          <span>Updated {formattedDate}</span>
-        </div>
+        {capsule.summary.nextAction && (
+          <p className="mt-3 line-clamp-2 text-[13.5px] leading-relaxed text-foreground">
+            <span className="font-semibold">Next: </span>
+            {capsule.summary.nextAction}
+          </p>
+        )}
       </CardContent>
 
       {confirmingDelete && (
         <div
           role="alertdialog"
           aria-label={`Delete ${capsule.title}`}
-          className="flex items-center justify-between gap-2 border-t border-border bg-destructive/10 px-4 py-2 text-xs"
+          className="flex items-center justify-between gap-2 border-t border-border bg-destructive/10 px-5 py-2.5 text-[13px] font-medium"
         >
           <span>Delete this capsule?</span>
           <span className="flex gap-1.5">
@@ -228,26 +230,26 @@ export function CapsuleCard({
         </div>
       )}
 
-      <CardFooter className="justify-between bg-muted/30">
-        <span className="truncate text-[11px] text-muted-foreground">
-          {capsule.originalConversationTitle}
+      <CardFooter className="justify-between gap-3">
+        <span className="truncate text-[13px] text-muted-foreground">
+          {capsule.messageCount} messages, {savedAt}
         </span>
         <Button
           size="sm"
           variant="default"
-          className="h-7 shrink-0 text-xs"
+          className="h-9 shrink-0 rounded-lg px-3.5 text-[13px]"
           onClick={handleCopyContinuation}
           disabled={!capsule.continuationPrompt}
         >
           {copied ? (
             <>
               <Check className="h-3 w-3" />
-              Copied Prompt
+              Copied
             </>
           ) : (
             <>
-              Copy to Continue
-              <ArrowRight className="h-3 w-3" />
+              <Copy className="h-3.5 w-3.5" />
+              Copy prompt
             </>
           )}
         </Button>

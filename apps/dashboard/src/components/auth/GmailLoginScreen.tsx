@@ -1,4 +1,4 @@
-import { AlertTriangle, Layers, Lock } from 'lucide-react';
+import { AlertTriangle, Lock, Pill } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { isSupabaseConfigured } from '@/lib/supabase';
@@ -10,20 +10,18 @@ export function GmailLoginScreen() {
   const isAuthLoading = useCapsuleStore((s) => s.isAuthLoading);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4 text-foreground">
-      <Card className="w-full max-w-md">
+    <div className="flex min-h-screen items-center justify-center bg-rail px-4 text-foreground">
+      <Card className="w-full max-w-md rounded-2xl">
         <CardHeader className="space-y-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <Layers className="h-4 w-4" />
-            </div>
-            <div>
-              <CardTitle className="text-base">ContextBridge</CardTitle>
-              <CardDescription>Cross-AI Conversation Continuity</CardDescription>
+            <Pill className="h-7 w-7 text-spark" aria-hidden="true" />
+            <div className="space-y-1">
+              <CardTitle className="text-xl font-bold">ContextBridge</CardTitle>
+              <CardDescription>Move a chat from one AI to another</CardDescription>
             </div>
           </div>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            Sign in with your real <strong>Google (@gmail.com)</strong> account via OAuth to access your private capsule history.
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Sign in with your Google (@gmail.com) account to see the capsules from this browser session.
           </p>
         </CardHeader>
 
@@ -75,10 +73,10 @@ export function GmailLoginScreen() {
             {isAuthLoading ? 'Checking Google session...' : 'Sign in with Google'}
           </Button>
 
-          <div className="flex items-start gap-2 rounded-md border border-border bg-background p-3 text-[11px] leading-relaxed text-muted-foreground">
+          <div className="flex items-start gap-2 rounded-md border border-border bg-background p-3 text-[13px] leading-relaxed text-muted-foreground">
             <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
             <span>
-              Your Google OAuth session is stored in <code>sessionStorage</code> and clears automatically when you close the browser or shut down your system, while your saved capsule history remains stored under your Gmail account.
+              Closing the browser signs you out and erases your capsules. Export the ones you want to keep.
             </span>
           </div>
         </CardContent>

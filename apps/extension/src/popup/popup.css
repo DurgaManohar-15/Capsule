@@ -2,7 +2,72 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --background: 243 246 251;
+  --surface: 255 255 255;
+  --foreground: 11 23 48;
+  --muted: 85 101 127;
+  --border: 219 227 239;
+  --primary: 31 79 255;
+  --spark: 0 122 163;
+  --danger: 196 36 59;
+  --success: 11 122 75;
+  --warning: 178 106 0;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: 7 14 28;
+    --surface: 12 21 40;
+    --foreground: 234 241 252;
+    --muted: 155 173 201;
+    --border: 38 54 83;
+    --primary: 63 107 255;
+    --spark: 79 216 255;
+    --danger: 255 138 154;
+    --success: 95 227 166;
+    --warning: 255 207 112;
+    color-scheme: dark;
+  }
+}
+
 body {
-  font-family: Inter, system-ui, -apple-system, sans-serif;
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
   margin: 0;
+}
+
+:focus-visible {
+  outline: 2px solid rgb(var(--spark));
+  outline-offset: 2px;
+}
+
+.save-button {
+  position: relative;
+  overflow: hidden;
+}
+.save-button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(105deg, transparent 35%, rgb(160 235 255 / 0.5) 50%, transparent 65%);
+}
+.save-button:hover::after {
+  transition: transform 600ms ease;
+  transform: translateX(100%);
+}
+.save-button:disabled::after {
+  animation: sweep 1.1s linear infinite;
+}
+@keyframes sweep {
+  to {
+    transform: translateX(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .save-button::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }

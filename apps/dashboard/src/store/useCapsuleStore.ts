@@ -5,6 +5,7 @@ import {
   type AIPlatform,
   type ContextCapsule,
 } from '@contextbridge/shared';
+import { eraseIfBrowserWasClosed } from '@/lib/browser-session';
 import { deleteCapsules, getAllCapsules, getTombstones, saveCapsules } from '@/lib/db';
 import { extensionBridge } from '@/lib/extension-bridge';
 import { planMerge, type MergePlan } from '@/lib/merge';
@@ -39,6 +40,10 @@ interface CapsuleState {
   upsertCapsule: (capsule: ContextCapsule) => Promise<void>;
   /** Merges copies from the extension or the cloud. The latest edit of each capsule wins. */
   mergeCapsules: (incoming: ContextCapsule[]) => Promise<MergePlan>;
+  /** Removes capsules that were deleted in the extension and not edited here since. */
+  applyDeletions: (deleted: { id: string; deletedAt: string }[]) => Promise<void>;
+  /** Re-reads the local database. */
+  reload: () => Promise<void>;
   markUsed: (id: string) => Promise<void>;
   toggleFavorite: (id: string) => Promise<void>;
   renameCapsule: (id: string, title: string) => Promise<void>;
@@ -144,6 +149,7 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
       });
 
       try {
+        await eraseIfBrowserWasClosed();
         const capsules = await getAllCapsules(normalized);
         set({ capsules, isLoading: false });
       } catch (err) {
@@ -262,6 +268,21 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
       if (get().currentUserEmail === email) set({ capsules: await getAllCapsules(email) });
     }
     return plan;
+  },
+
+  applyDeletions: async (deleted) => {
+    const email = get().currentUserEmail;
+    if (!email || deleted.length === 0) return;
+    const times = new Map(deleted.map((d) => [d.id, Date.parse(d.deletedAt)]));
+    const ids = (await getAllCapsules(email))
+      .filter((c) => (times.get(c.id) ?? -Infinity) >= Date.parse(c.updatedAt))
+      .map((c) => c.id);
+    await remove(ids);
+  },
+
+  reload: async () => {
+    const email = get().currentUserEmail;
+    if (email) set({ capsules: await getAllCapsules(email) });
   },
 
   markUsed: (id) => edit(id, () => ({ lastUsedAt: new Date().toISOString() })),

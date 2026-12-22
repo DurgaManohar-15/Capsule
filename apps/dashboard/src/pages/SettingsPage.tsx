@@ -107,7 +107,7 @@ export function SettingsPage() {
             Optional Cloud Sync (FastAPI + Supabase)
           </CardTitle>
           <CardDescription>
-            Local IndexedDB always works offline. Connect an authenticated FastAPI + Supabase backend to sync capsules across devices.
+            Capsules you sync are kept in your own Supabase database after the browser closes. Leave this unused if you want everything erased.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -148,7 +148,7 @@ export function SettingsPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-success" />
-            Privacy & Local Storage
+            Privacy
           </CardTitle>
           <CardDescription>
             ContextBridge never collects conversations silently or shares data without your explicit action.
@@ -156,16 +156,16 @@ export function SettingsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex items-center justify-between text-sm">
-            <span className="text-muted-foreground">Stored local capsules</span>
+            <span className="text-muted-foreground">Capsules in this session</span>
             <span className="font-medium text-foreground">{capsules.length}</span>
           </div>
           <Separator />
           <div className="flex items-center justify-between gap-4">
             <div>
-              <p className="text-sm font-medium text-foreground">Clear Local Capsules</p>
+              <p className="text-sm font-medium text-foreground">Delete everything now</p>
               <p className="text-xs text-muted-foreground">
-                Permanently delete all your capsules from this browser and the extension. Cloud copies are
-                deleted at the next sync.
+                Deletes all your capsules from the dashboard and the extension. This also happens by itself
+                when you close the browser. Cloud copies are deleted at the next sync.
               </p>
             </div>
             {confirmClear ? (

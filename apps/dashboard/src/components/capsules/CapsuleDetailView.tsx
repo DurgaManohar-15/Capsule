@@ -169,31 +169,31 @@ export function CapsuleDetailView({
           type="button"
           onClick={() => setActiveTab('summary')}
           className={cn(
-            'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+            'rounded-full px-4 py-2 text-[13px] font-semibold transition-colors',
             activeTab === 'summary'
               ? 'bg-primary text-primary-foreground'
               : 'text-muted-foreground hover:bg-accent hover:text-foreground',
           )}
         >
-          Context Summary & Continuation
+          Summary & Prompt
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('transcript')}
           className={cn(
-            'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+            'rounded-full px-4 py-2 text-[13px] font-semibold transition-colors',
             activeTab === 'transcript'
               ? 'bg-primary text-primary-foreground'
               : 'text-muted-foreground hover:bg-accent hover:text-foreground',
           )}
         >
-          Original Transcript ({capsule.messages.length})
+          Transcript ({capsule.messages.length})
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('quality')}
           className={cn(
-            'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+            'rounded-full px-4 py-2 text-[13px] font-semibold transition-colors',
             activeTab === 'quality'
               ? 'bg-primary text-primary-foreground'
               : 'text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -210,7 +210,7 @@ export function CapsuleDetailView({
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <Card>
             <CardHeader className="pb-3">
-              <CardTitle>Structured Context Summary (12 Sections)</CardTitle>
+              <CardTitle>What the next AI needs to know</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4 text-xs">
               <FieldTextarea

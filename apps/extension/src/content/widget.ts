@@ -15,17 +15,19 @@ const TOP_HOST_ID = 'contextbridge-top-root';
 const INLINE_HOST_ID = 'contextbridge-inline-root';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const CAPSULE_PATHS = [
-  'm10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z',
-  'm8.5 8.5 7 7',
-];
+const ICONS = {
+  capsule: ['m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z', 'm8.5 8.5 7 7'],
+  bolt: ['M13 2 4 14h6l-1 8 9-12h-6l1-8z'],
+  trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13', 'M10 11v5', 'M14 11v5'],
+  close: ['M6 6l12 12', 'M18 6 6 18'],
+} as const;
 
 /** Built node by node because some of these sites forbid HTML strings (Trusted Types). */
-function capsuleIcon(): SVGSVGElement {
+function icon(name: keyof typeof ICONS, size = 15): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
   const attributes: Record<string, string> = {
-    width: '15',
-    height: '15',
+    width: String(size),
+    height: String(size),
     viewBox: '0 0 24 24',
     fill: 'none',
     stroke: 'currentColor',
@@ -34,8 +36,8 @@ function capsuleIcon(): SVGSVGElement {
     'stroke-linejoin': 'round',
     'aria-hidden': 'true',
   };
-  for (const [name, value] of Object.entries(attributes)) svg.setAttribute(name, value);
-  for (const d of CAPSULE_PATHS) {
+  for (const [key, value] of Object.entries(attributes)) svg.setAttribute(key, value);
+  for (const d of ICONS[name]) {
     const path = document.createElementNS(SVG_NS, 'path');
     path.setAttribute('d', d);
     svg.appendChild(path);
@@ -43,198 +45,133 @@ function capsuleIcon(): SVGSVGElement {
   return svg;
 }
 
-function span(text: string, className = ''): HTMLSpanElement {
-  const el = document.createElement('span');
-  if (className) el.className = className;
-  el.textContent = text;
-  return el;
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className = '',
+  text = '',
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
 }
 
-function iconSpan(): HTMLSpanElement {
-  const el = span('', 'cb-pill-icon');
-  el.appendChild(capsuleIcon());
-  return el;
+function button(className: string, onClick: (event: MouseEvent) => void, label = '') {
+  const node = el('button', className, label);
+  node.type = 'button';
+  node.addEventListener('click', onClick);
+  return node;
 }
+
+/** AI sites switch themes on their own, so go by the text colour the page really uses. */
+function pageIsDark(): boolean {
+  const [r, g, b] = (getComputedStyle(document.body).color.match(/[\d.]+/g) ?? []).map(Number);
+  if (r === undefined) return false;
+  return (r * 299 + g * 587 + b * 114) / 1000 > 140;
+}
+
+const timeOf = (iso: string) =>
+  new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 const WIDGET_CSS = `
-  :host {
-    all: initial;
-    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  :host { all: initial; }
+  .cb-root {
+    --panel: #ffffff; --raised: #f3f6fb; --line: #dbe3ef; --text: #0b1730; --soft: #55657f;
+    --blue: #1f4fff; --spark: #0098c9; --danger: #c4243b; --danger-bg: #fdecef;
+    --ok: #0b7a4b; --ok-bg: #e5f8ef; --warn: #8a5200; --warn-bg: #fff4dc;
+    font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    color: var(--text); font-size: 13px; line-height: 1.4;
   }
+  .cb-root.cb-dark {
+    --panel: #0c1528; --raised: #15213a; --line: #263653; --text: #eaf1fc; --soft: #9badc9;
+    --blue: #3f6bff; --spark: #4fd8ff; --danger: #ff8a9a; --danger-bg: #3a1520;
+    --ok: #5fe3a6; --ok-bg: #0e2f24; --warn: #ffcf70; --warn-bg: #33260b;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--spark); outline-offset: 2px; }
   .cb-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 32px;
-    padding: 0 11px;
-    border-radius: 9999px;
-    border: 1px solid rgba(148, 163, 184, 0.35);
-    background: #ffffff;
-    color: #172033;
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
-    transition: border-color 150ms ease, transform 120ms ease;
+    display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px 0 11px;
+    border-radius: 999px; border: 1px solid var(--line); background: var(--panel);
+    font-weight: 600; white-space: nowrap; box-shadow: 0 2px 10px rgba(5, 15, 40, .16);
+    transition: border-color 150ms ease, box-shadow 150ms ease;
   }
-  .cb-pill:hover {
-    border-color: #465FFF;
-  }
-  .cb-pill-icon {
-    display: inline-flex;
-    color: #465FFF;
-  }
-  .cb-inline-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    white-space: nowrap;
-    gap: 5px;
-    height: 32px;
-    padding: 0 10px;
-    border-radius: 9999px;
-    border: 1px solid rgba(70, 95, 255, 0.45);
-    background: rgba(70, 95, 255, 0.14);
-    color: #465FFF;
-    font-family: inherit;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    margin-right: 6px;
-    transition: background 150ms ease, border-color 150ms ease;
-  }
-  .cb-pill:focus-visible,
-  .cb-inline-btn:focus-visible,
-  .cb-save-btn:focus-visible,
-  .cb-close:focus-visible,
-  .cb-item:focus-visible {
-    outline: 2px solid #465FFF;
-    outline-offset: 2px;
-  }
-  .cb-inline-btn:hover {
-    background: rgba(70, 95, 255, 0.18);
-    border-color: #465FFF;
-  }
+  .cb-pill svg { color: var(--spark); }
+  .cb-pill:hover { border-color: var(--spark); box-shadow: 0 0 0 3px rgba(56, 213, 255, .2); }
+  .cb-inline .cb-pill { height: 32px; margin-right: 6px; box-shadow: none; }
   .cb-popover {
-    position: fixed;
-    width: 310px;
-    max-height: 380px;
-    overflow-y: auto;
-    border-radius: 10px;
-    border: 1px solid #E2E8F0;
-    background: #FFFFFF;
-    color: #172033;
-    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
-    padding: 12px;
-    z-index: 2147483647;
+    position: fixed; width: 336px; max-height: min(520px, calc(100vh - 80px)); display: flex;
+    flex-direction: column; box-sizing: border-box; border-radius: 16px; border: 1px solid var(--line);
+    background: var(--panel); box-shadow: 0 20px 60px rgba(3, 10, 30, .34); overflow: hidden;
+    z-index: 2147483646; animation: cb-pop 160ms cubic-bezier(.2, .9, .3, 1.2);
   }
-  .cb-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 10px;
+  .cb-popover.cb-still { animation: none; }
+  @keyframes cb-pop { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
+  .cb-header { display: flex; align-items: center; gap: 8px; padding: 14px 10px 12px 16px; }
+  .cb-header svg { color: var(--spark); }
+  .cb-title { flex: 1; font-size: 14px; font-weight: 700; }
+  .cb-icon-btn {
+    display: inline-grid; place-items: center; width: 32px; height: 32px; flex: none; padding: 0;
+    border: 0; border-radius: 8px; background: transparent; color: var(--soft);
   }
-  .cb-title {
-    font-size: 13px;
-    font-weight: 600;
-  }
-  .cb-close {
-    border: none;
-    background: transparent;
-    color: #64748B;
-    cursor: pointer;
-    font-size: 14px;
-    padding: 2px 6px;
-  }
+  .cb-icon-btn svg { color: inherit; }
+  .cb-icon-btn:hover { background: var(--raised); color: var(--text); }
+  .cb-icon-btn.cb-delete:hover { background: var(--danger-bg); color: var(--danger); }
+  .cb-top { padding: 0 16px 14px; }
   .cb-save-btn {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 8px 12px;
-    border-radius: 6px;
-    border: none;
-    background: #465FFF;
-    color: #FFFFFF;
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
+    position: relative; width: 100%; display: flex; align-items: center; justify-content: center;
+    gap: 8px; height: 42px; border: 0; border-radius: 11px; overflow: hidden;
+    background: var(--blue); color: #fff; font-weight: 650;
   }
-  .cb-save-btn:hover {
-    opacity: 0.94;
+  .cb-save-btn svg { color: #ffd84d; }
+  .cb-save-btn::after {
+    content: ''; position: absolute; inset: 0; transform: translateX(-100%);
+    background: linear-gradient(105deg, transparent 35%, rgba(160, 235, 255, .5) 50%, transparent 65%);
   }
-  .cb-status {
-    margin-top: 8px;
-    padding: 6px 8px;
-    border-radius: 6px;
-    background: #F8FAFC;
-    border: 1px solid #E2E8F0;
-    font-size: 11px;
-    color: #172033;
+  .cb-save-btn:hover::after { transition: transform 600ms ease; transform: translateX(100%); }
+  .cb-save-btn:disabled { cursor: progress; }
+  .cb-save-btn:disabled::after { animation: cb-sweep 1.1s linear infinite; }
+  @keyframes cb-sweep { to { transform: translateX(100%); } }
+  .cb-status { margin-top: 10px; padding: 9px 11px; border-radius: 9px; font-size: 12px; overflow-wrap: anywhere; }
+  .cb-status.success { background: var(--ok-bg); color: var(--ok); }
+  .cb-status.warning { background: var(--warn-bg); color: var(--warn); }
+  .cb-status.error { background: var(--danger-bg); color: var(--danger); }
+  .cb-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px;
+    padding: 4px 10px 4px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--soft);
   }
-  .cb-status.error {
-    border-color: #FCA5A5;
-    background: #FEF2F2;
-    color: #B91C1C;
-  }
-  .cb-status.warning {
-    border-color: #FCD34D;
-    background: #FFFBEB;
-    color: #92400E;
-  }
-  .cb-status.success {
-    border-color: #86EFAC;
-    background: #F0FDF4;
-    color: #15803D;
-  }
-  .cb-section-label {
-    margin: 12px 0 6px;
-    font-size: 11px;
-    font-weight: 600;
-    color: #64748B;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-  .cb-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .cb-item {
-    width: 100%;
-    text-align: left;
-    padding: 8px 10px;
-    border-radius: 6px;
-    border: 1px solid #E2E8F0;
-    background: #F8FAFC;
-    color: #172033;
-    cursor: pointer;
-    transition: border-color 120ms ease;
-  }
-  .cb-item:hover {
-    border-color: #465FFF;
-    background: #FFFFFF;
-  }
-  .cb-item-title {
-    font-size: 12px;
-    font-weight: 500;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .cb-item-meta {
-    margin-top: 2px;
-    font-size: 11px;
-    color: #64748B;
-  }
-  .cb-empty {
-    font-size: 11px;
-    color: #64748B;
-    padding: 8px 0;
+  .cb-bar strong { color: var(--text); font-weight: 650; }
+  .cb-text-btn { padding: 6px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--soft); font-size: 12px; font-weight: 600; }
+  .cb-text-btn:hover { background: var(--danger-bg); color: var(--danger); }
+  .cb-confirm { background: var(--danger-bg); color: var(--danger); font-weight: 600; }
+  .cb-confirm .cb-actions { display: flex; gap: 6px; }
+  .cb-confirm button { height: 30px; padding: 0 11px; border-radius: 8px; font-size: 12px; font-weight: 650; }
+  .cb-confirm .cb-cancel { border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+  .cb-confirm .cb-clear-yes { border: 0; background: #c4243b; color: #fff; }
+  .cb-list { overflow-y: auto; padding: 0 8px 8px; scrollbar-width: thin; }
+  .cb-row { display: flex; align-items: center; border-radius: 10px; }
+  .cb-row:hover { background: var(--raised); }
+  .cb-item { flex: 1; min-width: 0; text-align: left; padding: 9px 8px; border: 0; border-radius: 10px; background: transparent; }
+  .cb-item-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cb-item-meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 12px; color: var(--soft); }
+  .cb-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .cb-paste { margin-left: auto; color: var(--spark); font-weight: 650; opacity: 0; }
+  .cb-row:hover .cb-paste, .cb-item:focus-visible .cb-paste { opacity: 1; }
+  .cb-empty { padding: 4px 16px 18px; color: var(--soft); font-size: 12px; }
+  .cb-foot { padding: 9px 16px; border-top: 1px solid var(--line); color: var(--soft); font-size: 11.5px; }
+  @media (prefers-reduced-motion: reduce) {
+    .cb-popover, .cb-save-btn::after { animation: none !important; transition: none !important; }
   }
 `;
+
+/** Shadow root with the widget's styles, so the website's CSS cannot reach it. */
+function shadowRoot(host: HTMLElement, className = ''): HTMLElement {
+  const shadow = host.attachShadow({ mode: 'open' });
+  const style = document.createElement('style');
+  style.textContent = WIDGET_CSS;
+  const root = el('div', `cb-root ${className} ${pageIsDark() ? 'cb-dark' : ''}`.trim());
+  shadow.append(style, root);
+  return root;
+}
 
 export class InPageCapsuleWidget {
   private adapter: PlatformAdapter;
@@ -255,6 +192,11 @@ export class InPageCapsuleWidget {
   mount(): void {
     this.mountTopPill();
     this.mountInlineComposerButton();
+    // Follow the site when the user switches between light and dark.
+    const dark = pageIsDark();
+    for (const id of [TOP_HOST_ID, INLINE_HOST_ID]) {
+      document.getElementById(id)?.shadowRoot?.querySelector('.cb-root')?.classList.toggle('cb-dark', dark);
+    }
   }
 
   private mountTopPill(): void {
@@ -267,22 +209,7 @@ export class InPageCapsuleWidget {
     host.style.right = '175px';
     host.style.zIndex = '2147483640';
 
-    const shadow = host.attachShadow({ mode: 'open' });
-    const style = document.createElement('style');
-    style.textContent = WIDGET_CSS;
-
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'cb-pill';
-    btn.title = 'ContextBridge — Save or Paste Context Capsule';
-    btn.append(iconSpan(), span('Capsule'));
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      void this.togglePopover('top');
-    });
-
-    shadow.appendChild(style);
-    shadow.appendChild(btn);
+    shadowRoot(host).appendChild(this.pill('top'));
     document.body.appendChild(host);
   }
 
@@ -296,29 +223,24 @@ export class InPageCapsuleWidget {
     host.style.display = 'inline-flex';
     host.style.alignItems = 'center';
 
-    const shadow = host.attachShadow({ mode: 'open' });
-    const style = document.createElement('style');
-    style.textContent = WIDGET_CSS;
-
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'cb-inline-btn';
-    btn.title = 'ContextBridge Capsule — Save or Paste Context';
-    btn.append(iconSpan(), span('Capsule'));
-    btn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      void this.togglePopover('inline');
-    });
-
-    shadow.appendChild(style);
-    shadow.appendChild(btn);
+    shadowRoot(host, 'cb-inline').appendChild(this.pill('inline'));
 
     if (anchor.insertBefore && anchor.insertBefore.parentElement === anchor.container) {
       anchor.container.insertBefore(host, anchor.insertBefore);
     } else {
       anchor.container.appendChild(host);
     }
+  }
+
+  private pill(source: 'top' | 'inline'): HTMLButtonElement {
+    const pill = button('cb-pill', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      void this.togglePopover(source);
+    });
+    pill.title = 'ContextBridge: save this chat or paste a capsule';
+    pill.append(icon('capsule'), el('span', '', 'Capsule'));
+    return pill;
   }
 
   private async togglePopover(source: 'top' | 'inline'): Promise<void> {
@@ -341,9 +263,7 @@ export class InPageCapsuleWidget {
 
   private captureLabel(): string {
     if (!this.isCapturing) return 'Save Current Conversation';
-    return this.capturedCount > 0
-      ? `Capturing... ${this.capturedCount} messages`
-      : 'Capturing full chat from start...';
+    return this.capturedCount > 0 ? `Reading ${this.capturedCount} messages` : 'Reading your chat';
   }
 
   /** Runs a storage action, shows any error, then redraws. */
@@ -361,16 +281,19 @@ export class InPageCapsuleWidget {
 
   private async renderPopover(): Promise<void> {
     const renderId = ++this.renderId;
+    const activeEmail = await getActiveGmail();
+    const [capsules, hidden] = await Promise.all([
+      getStoredCapsules(activeEmail),
+      countHiddenCapsules(activeEmail),
+    ]);
+    // A newer render, or a close, may have happened while storage was being read.
+    if (renderId !== this.renderId || !this.popoverOpen) return;
 
     const host = document.createElement('div');
     host.id = 'contextbridge-popover-root';
-    const shadow = host.attachShadow({ mode: 'open' });
+    const root = shadowRoot(host);
 
-    const style = document.createElement('style');
-    style.textContent = WIDGET_CSS;
-
-    const panel = document.createElement('div');
-    panel.className = 'cb-popover';
+    const panel = el('div', this.popoverHost ? 'cb-popover cb-still' : 'cb-popover');
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', 'ContextBridge capsules');
     panel.addEventListener('keydown', (e) => {
@@ -378,158 +301,131 @@ export class InPageCapsuleWidget {
       e.stopPropagation();
       if (e.key === 'Escape') this.closePopover();
     });
+    this.position(panel);
 
-    if (this.popoverAnchor === 'top') {
-      panel.style.top = '52px';
-      panel.style.right = '20px';
-    } else {
-      const inlineRect = document
-        .getElementById(INLINE_HOST_ID)
-        ?.getBoundingClientRect();
-      if (inlineRect) {
-        panel.style.bottom = `${Math.max(16, window.innerHeight - inlineRect.top + 8)}px`;
-        panel.style.right = `${Math.max(16, window.innerWidth - inlineRect.right)}px`;
-      } else {
-        panel.style.bottom = '84px';
-        panel.style.right = '24px';
-      }
-    }
+    const header = el('div', 'cb-header');
+    const close = button('cb-icon-btn', () => this.closePopover());
+    close.setAttribute('aria-label', 'Close');
+    close.appendChild(icon('close', 16));
+    header.append(icon('capsule', 17), el('span', 'cb-title', 'ContextBridge'), close);
 
-    const header = document.createElement('div');
-    header.className = 'cb-header';
-    header.appendChild(span('ContextBridge Capsule', 'cb-title'));
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'cb-close';
-    closeBtn.textContent = '✕';
-    closeBtn.setAttribute('aria-label', 'Close');
-    closeBtn.addEventListener('click', () => this.closePopover());
-    header.appendChild(closeBtn);
-
-    const saveBtn = document.createElement('button');
-    saveBtn.type = 'button';
-    saveBtn.className = 'cb-save-btn';
-    saveBtn.disabled = this.isCapturing;
-    const saveLabel = span(this.captureLabel());
-    saveBtn.append(capsuleIcon(), saveLabel);
-    this.saveLabel = saveLabel;
-    saveBtn.addEventListener('click', () => void this.handleSaveCurrent());
-
-    panel.appendChild(header);
-    panel.appendChild(saveBtn);
-
+    const top = el('div', 'cb-top');
+    const save = button('cb-save-btn', () => void this.handleSaveCurrent());
+    save.disabled = this.isCapturing;
+    this.saveLabel = el('span', '', this.captureLabel());
+    save.append(icon('bolt', 16), this.saveLabel);
+    top.appendChild(save);
     if (this.statusText) {
-      const statusEl = document.createElement('div');
-      statusEl.className = `cb-status ${this.statusText.type}`;
-      statusEl.setAttribute('role', 'status');
-      statusEl.textContent = this.statusText.text;
-      panel.appendChild(statusEl);
+      const status = el('div', `cb-status ${this.statusText.type}`, this.statusText.text);
+      status.setAttribute('role', 'status');
+      top.appendChild(status);
     }
 
-    const activeEmail = await getActiveGmail();
-    const labelRow = document.createElement('div');
-    labelRow.style.display = 'flex';
-    labelRow.style.alignItems = 'center';
-    labelRow.style.justifyContent = 'space-between';
-    labelRow.style.margin = '12px 0 6px';
-
-    const label = document.createElement('div');
-    label.className = 'cb-section-label';
-    label.style.margin = '0';
-    label.textContent = activeEmail ? `Capsules (${activeEmail})` : 'Paste Capsule into Query Bar';
-    labelRow.appendChild(label);
-
-    const capsules = await getStoredCapsules(activeEmail);
-    if (capsules.length > 0) {
-      const clearBtn = document.createElement('button');
-      clearBtn.type = 'button';
-      clearBtn.className = 'cb-close';
-      clearBtn.style.fontSize = '11px';
-      clearBtn.textContent = this.confirmingClear
-        ? `Delete all ${capsules.length}?`
-        : 'Clear All';
-      if (this.confirmingClear) clearBtn.style.color = '#B91C1C';
-      clearBtn.addEventListener('click', () => {
-        if (!this.confirmingClear) {
-          this.confirmingClear = true;
-          void this.renderPopover();
-          return;
-        }
-        this.confirmingClear = false;
-        void this.run(() => clearStoredCapsules(activeEmail));
-      });
-      labelRow.appendChild(clearBtn);
-    }
-    panel.appendChild(labelRow);
-
+    panel.append(header, top, this.listBar(capsules.length, activeEmail));
     if (capsules.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'cb-empty';
-      empty.textContent = 'No saved capsules yet. Click Save Current Conversation above.';
-      panel.appendChild(empty);
+      panel.appendChild(el('div', 'cb-empty', 'Saved chats appear here, ready to paste into any AI.'));
     } else {
-      const list = document.createElement('div');
-      list.className = 'cb-list';
-      capsules.slice(0, 6).forEach((capsule) => {
-        const row = document.createElement('div');
-        row.style.display = 'flex';
-        row.style.alignItems = 'stretch';
-        row.style.gap = '4px';
-
-        const item = document.createElement('button');
-        item.type = 'button';
-        item.className = 'cb-item';
-        item.style.flex = '1';
-        item.style.minWidth = '0';
-        const platformName = SUPPORTED_PLATFORMS[capsule.sourcePlatform]?.shortName ?? capsule.sourcePlatform;
-        const title = document.createElement('div');
-        title.className = 'cb-item-title';
-        title.textContent = capsule.title;
-        const meta = document.createElement('div');
-        meta.className = 'cb-item-meta';
-        meta.textContent = `${capsule.messageCount} msgs · ${platformName} · Click to paste`;
-        item.append(title, meta);
-        item.addEventListener('click', () => void this.handlePasteCapsule(capsule));
-
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'cb-close';
-        delBtn.title = 'Delete this capsule';
-        delBtn.setAttribute('aria-label', `Delete ${capsule.title}`);
-        delBtn.textContent = '🗑';
-        delBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          void this.run(() => deleteStoredCapsule(capsule.id, activeEmail));
-        });
-
-        row.appendChild(item);
-        row.appendChild(delBtn);
-        list.appendChild(row);
-      });
+      const list = el('div', 'cb-list');
+      list.append(...capsules.map((capsule) => this.capsuleRow(capsule, activeEmail)));
       panel.appendChild(list);
     }
 
-    const hidden = await countHiddenCapsules(activeEmail);
+    const notes = ['Capsules are erased when you close the browser.'];
     if (hidden > 0) {
-      const note = document.createElement('div');
-      note.className = 'cb-empty';
-      note.textContent = `${hidden} more ${hidden === 1 ? 'capsule belongs' : 'capsules belong'} to another profile. Choose the profile in the extension popup to see ${hidden === 1 ? 'it' : 'them'}.`;
-      panel.appendChild(note);
+      notes.push(`${hidden} more ${hidden === 1 ? 'belongs' : 'belong'} to another profile. Switch profile in the extension popup.`);
     }
+    panel.appendChild(el('div', 'cb-foot', notes.join(' ')));
 
-    // A newer render, or a close, may have happened while storage was being read.
-    if (renderId !== this.renderId || !this.popoverOpen) return;
     this.popoverHost?.remove();
-    shadow.appendChild(style);
-    shadow.appendChild(panel);
+    root.appendChild(panel);
     document.body.appendChild(host);
     this.popoverHost = host;
+    if (this.confirmingClear) root.querySelector<HTMLButtonElement>('.cb-cancel')?.focus();
+  }
+
+  private position(panel: HTMLElement): void {
+    const pill = document
+      .getElementById(this.popoverAnchor === 'top' ? TOP_HOST_ID : INLINE_HOST_ID)
+      ?.getBoundingClientRect();
+    if (this.popoverAnchor === 'top') {
+      panel.style.top = '54px';
+      panel.style.right = '20px';
+      return;
+    }
+    const above = pill ? window.innerHeight - pill.top + 8 : 84;
+    const right = pill ? window.innerWidth - pill.right : 24;
+    panel.style.bottom = `${Math.max(16, above)}px`;
+    panel.style.right = `${Math.min(Math.max(16, right), Math.max(16, window.innerWidth - 352))}px`;
+    panel.style.maxHeight = `min(520px, calc(100vh - ${Math.max(16, above) + 16}px))`;
+  }
+
+  /** The line above the list. Clear All turns it into a question with two plain buttons. */
+  private listBar(count: number, activeEmail: string | null): HTMLElement {
+    if (this.confirmingClear && count > 0) {
+      const bar = el('div', 'cb-bar cb-confirm');
+      const actions = el('div', 'cb-actions');
+      actions.append(
+        button('cb-cancel', () => {
+          this.confirmingClear = false;
+          void this.renderPopover();
+        }, 'Cancel'),
+        button('cb-clear-yes', () => {
+          this.confirmingClear = false;
+          this.statusText = null;
+          void this.run(() => clearStoredCapsules(activeEmail));
+        }, 'Delete all'),
+      );
+      bar.append(el('span', '', `Delete ${count === 1 ? 'this capsule' : `all ${count} capsules`}?`), actions);
+      return bar;
+    }
+
+    const bar = el('div', 'cb-bar');
+    const label = el('span');
+    label.append(el('strong', '', count === 1 ? '1 capsule' : `${count} capsules`));
+    if (activeEmail) label.append(` for ${activeEmail}`);
+    bar.appendChild(label);
+    if (count > 0) {
+      bar.appendChild(
+        button('cb-text-btn', () => {
+          this.confirmingClear = true;
+          void this.renderPopover();
+        }, 'Clear All'),
+      );
+    }
+    return bar;
+  }
+
+  private capsuleRow(capsule: ContextCapsule, activeEmail: string | null): HTMLElement {
+    const platform = SUPPORTED_PLATFORMS[capsule.sourcePlatform];
+    const row = el('div', 'cb-row');
+
+    const item = button('cb-item', () => void this.handlePasteCapsule(capsule));
+    item.title = `Paste "${capsule.title}" into the input box`;
+    const meta = el('div', 'cb-item-meta');
+    const dot = el('span', 'cb-dot');
+    dot.style.background = platform?.accentColor ?? '#64748b';
+    meta.append(
+      dot,
+      `${platform?.shortName ?? capsule.sourcePlatform}, ${capsule.messageCount} messages, ${timeOf(capsule.createdAt)}`,
+      el('span', 'cb-paste', 'Paste'),
+    );
+    item.append(el('div', 'cb-item-title', capsule.title), meta);
+
+    const remove = button('cb-icon-btn cb-delete', () =>
+      void this.run(() => deleteStoredCapsule(capsule.id, activeEmail)),
+    );
+    remove.setAttribute('aria-label', `Delete ${capsule.title}`);
+    remove.appendChild(icon('trash', 16));
+
+    row.append(item, remove);
+    return row;
   }
 
   private async handleSaveCurrent(): Promise<void> {
     if (this.isCapturing) return;
     this.isCapturing = true;
     this.capturedCount = 0;
+    this.confirmingClear = false;
     this.statusText = null;
     await this.renderPopover();
 

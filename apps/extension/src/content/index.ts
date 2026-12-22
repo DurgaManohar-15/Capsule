@@ -1,5 +1,5 @@
 import { detectPlatformFromUrl } from '@contextbridge/shared';
-import { recoverLegacyCapsules } from '../storage/chrome-storage';
+import { deleteLegacyDatabase } from '../storage/indexeddb';
 import { findAdapter } from './adapters';
 import { captureAndSave, describeCapture } from './capture-session';
 import { DASHBOARD_ORIGIN, initDashboardBridge } from './dashboard-bridge';
@@ -14,9 +14,7 @@ function init(): void {
     return;
   }
 
-  recoverLegacyCapsules().catch(() => {
-    // The old copy stays where it is and is tried again on the next visit.
-  });
+  deleteLegacyDatabase();
 
   const adapter = findAdapter(window.location.href);
   if (!adapter || !document.body) return;

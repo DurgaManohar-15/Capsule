@@ -67,14 +67,14 @@ export function TopNav() {
   };
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border bg-card px-6">
+    <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border bg-card px-6">
       <div className="relative w-full max-w-md">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search titles, summaries, code and messages..."
-          className="pl-9"
+          placeholder="Search everything you saved"
+          className="h-10 rounded-full bg-background pl-9"
           aria-label="Search capsules"
         />
       </div>
@@ -105,7 +105,7 @@ export function TopNav() {
           onClick={() => fileInputRef.current?.click()}
         >
           <Upload className="h-3.5 w-3.5" />
-          Import JSON
+          Import
         </Button>
 
         <Button
@@ -132,11 +132,11 @@ export function TopNav() {
         </Button>
 
         <div
-          className="flex items-center gap-1.5 rounded-full border border-border bg-muted px-2.5 py-1 text-xs text-foreground"
+          className="hidden items-center gap-1.5 text-[13px] text-muted-foreground xl:flex"
           title={currentUserEmail ?? 'Signed in'}
         >
-          <User className="h-3.5 w-3.5 text-primary" />
-          <span className="max-w-[140px] truncate">{currentUserEmail}</span>
+          <User className="h-4 w-4" />
+          <span className="max-w-[200px] truncate">{currentUserEmail}</span>
         </div>
 
         <Button
@@ -146,8 +146,8 @@ export function TopNav() {
           title="Sign out"
           className="text-xs text-muted-foreground hover:text-foreground"
         >
-          <LogOut className="h-3.5 w-3.5" />
-          Sign Out
+          <LogOut className="h-4 w-4" />
+          Sign out
         </Button>
       </div>
     </header>
