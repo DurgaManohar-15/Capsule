@@ -5,7 +5,18 @@ vi.mock('@/lib/supabase', () => ({
   getSupabaseClient: () => null,
 }));
 
-import { useCapsuleStore } from './useCapsuleStore';
+vi.mock('@/lib/db', () => ({
+  getAllCapsules: async () => [],
+  getTombstones: async () => [],
+  saveCapsules: async () => {},
+  deleteCapsules: async () => {},
+}));
+vi.mock('@/lib/browser-session', () => ({
+  eraseIfBrowserWasClosed: async () => {},
+  LOCAL_MODE_KEY: 'contextbridge_local_mode',
+}));
+
+import { LOCAL_PROFILE, useCapsuleStore } from './useCapsuleStore';
 
 describe('useCapsuleStore', () => {
   beforeEach(() => {
@@ -48,5 +59,13 @@ describe('useCapsuleStore', () => {
     expect(useCapsuleStore.getState().currentUserEmail).toBeNull();
     expect(useCapsuleStore.getState().supabaseAccessToken).toBeNull();
     expect(useCapsuleStore.getState().capsules).toEqual([]);
+  });
+
+  it('opens without an account and returns to the start screen', async () => {
+    await useCapsuleStore.getState().continueWithoutAccount();
+    expect(useCapsuleStore.getState().currentUserEmail).toBe(LOCAL_PROFILE);
+    expect(useCapsuleStore.getState().isLoading).toBe(false);
+    await useCapsuleStore.getState().logout();
+    expect(useCapsuleStore.getState().currentUserEmail).toBeNull();
   });
 });

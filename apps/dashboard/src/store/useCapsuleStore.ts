@@ -5,7 +5,7 @@ import {
   type AIPlatform,
   type ContextCapsule,
 } from '@contextbridge/shared';
-import { eraseIfBrowserWasClosed } from '@/lib/browser-session';
+import { eraseIfBrowserWasClosed, LOCAL_MODE_KEY } from '@/lib/browser-session';
 import { deleteCapsules, getAllCapsules, getTombstones, saveCapsules } from '@/lib/db';
 import { extensionBridge } from '@/lib/extension-bridge';
 import { planMerge, type MergePlan } from '@/lib/merge';
@@ -14,11 +14,33 @@ import { getSupabaseClient } from '@/lib/supabase';
 export type NavSection = 'overview' | 'all' | 'favorites' | 'recent' | 'settings';
 export type ThemeMode = 'light' | 'dark';
 
+/** Owner of capsules when the dashboard is used without an account. */
+export const LOCAL_PROFILE = 'local@this-browser';
+
+const isLocalMode = () =>
+  typeof localStorage !== 'undefined' && localStorage.getItem(LOCAL_MODE_KEY) === '1';
+const setLocalMode = (on: boolean) => {
+  if (typeof localStorage === 'undefined') return;
+  if (on) localStorage.setItem(LOCAL_MODE_KEY, '1');
+  else localStorage.removeItem(LOCAL_MODE_KEY);
+};
+
+/** Supabase reports setup mistakes in terms a user cannot act on. */
+function explainAuthError(message: string): string {
+  return /exchange external code/i.test(message)
+    ? 'Google sign-in is not set up correctly in Supabase. The Google Client ID or Client Secret is probably wrong. You can continue without signing in.'
+    : message;
+}
+
 interface CapsuleState {
   currentUserEmail: string | null;
   supabaseAccessToken: string | null;
   authError: string | null;
   isAuthLoading: boolean;
+  /** The profile chosen in the extension popup. Not an authentication. */
+  extensionProfile: string | null;
+  /** The user asked for the sign-in screen, so it must not be skipped. */
+  loginRequested: boolean;
   capsules: ContextCapsule[];
   isLoading: boolean;
   error: string | null;
@@ -30,6 +52,8 @@ interface CapsuleState {
 
   initialize: () => Promise<void>;
   loginWithGoogle: () => Promise<void>;
+  /** Opens the dashboard without an account. Only cloud sync needs one. */
+  continueWithoutAccount: () => Promise<void>;
   logout: () => Promise<void>;
   setActiveNav: (nav: NavSection) => void;
   setSearchQuery: (query: string) => void;
@@ -93,6 +117,8 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
   supabaseAccessToken: null,
   authError: null,
   isAuthLoading: true,
+  extensionProfile: null,
+  loginRequested: false,
   capsules: [],
   isLoading: false,
   error: null,
@@ -102,9 +128,37 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
   selectedCapsuleId: null,
   theme: getInitialTheme(),
 
+  continueWithoutAccount: async () => {
+    setLocalMode(true);
+    set({
+      currentUserEmail: LOCAL_PROFILE,
+      supabaseAccessToken: null,
+      authError: null,
+      isAuthLoading: false,
+      loginRequested: false,
+      isLoading: true,
+      error: null,
+    });
+    try {
+      await eraseIfBrowserWasClosed();
+      set({ capsules: await getAllCapsules(LOCAL_PROFILE), isLoading: false });
+    } catch (err) {
+      set({
+        isLoading: false,
+        error: err instanceof Error ? err.message : 'Unable to load local capsules.',
+      });
+    }
+  },
+
   initialize: async () => {
+    // Before the saved login is read. A failure is reported when the capsules are loaded.
+    eraseIfBrowserWasClosed().catch(() => {});
     const supabase = getSupabaseClient();
     if (!supabase) {
+      if (isLocalMode()) {
+        if (get().currentUserEmail !== LOCAL_PROFILE) await get().continueWithoutAccount();
+        return;
+      }
       set({ isAuthLoading: false, isLoading: false });
       return;
     }
@@ -114,6 +168,12 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
       accessToken: string | undefined,
     ) => {
       if (!email || !accessToken) {
+        if (isLocalMode()) {
+          if (get().currentUserEmail !== LOCAL_PROFILE) await get().continueWithoutAccount();
+          return;
+        }
+        // Signed out in another tab: the extension has forgotten the profile too.
+        if (get().currentUserEmail) set({ extensionProfile: null });
         set({
           currentUserEmail: null,
           supabaseAccessToken: null,
@@ -137,6 +197,7 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
         return;
       }
 
+      setLocalMode(false);
       const normalized = normalizeEmail(email);
       set({
         currentUserEmail: normalized,
@@ -174,7 +235,7 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
     if (oauthErrorDesc) {
       window.history.replaceState({}, document.title, window.location.pathname);
       set({
-        authError: oauthErrorDesc,
+        authError: explainAuthError(oauthErrorDesc),
         isAuthLoading: false,
         isLoading: false,
       });
@@ -221,12 +282,16 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => {
   },
 
   logout: async () => {
+    const wasLocal = get().currentUserEmail === LOCAL_PROFILE;
+    setLocalMode(false);
     const supabase = getSupabaseClient();
-    if (supabase) {
+    if (supabase && !wasLocal) {
       await supabase.auth.signOut();
     }
-    extensionBridge.signedOut();
+    extensionBridge.signedOut(wasLocal);
     set({
+      loginRequested: true,
+      ...(wasLocal ? {} : { extensionProfile: null }),
       currentUserEmail: null,
       supabaseAccessToken: null,
       capsules: [],

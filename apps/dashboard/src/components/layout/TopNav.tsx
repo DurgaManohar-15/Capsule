@@ -1,12 +1,17 @@
 import { useRef, useState } from 'react';
-import { LogOut, Moon, Search, Settings, Sun, Upload, User } from 'lucide-react';
+import { LogIn, LogOut, Moon, Search, Settings, Sun, Upload, User } from 'lucide-react';
 import { validateCapsuleImport } from '@contextbridge/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { useCapsuleStore } from '@/store/useCapsuleStore';
+import { LOCAL_PROFILE, useCapsuleStore } from '@/store/useCapsuleStore';
 
 export function TopNav() {
   const currentUserEmail = useCapsuleStore((s) => s.currentUserEmail);
+  const isLocal = currentUserEmail === LOCAL_PROFILE;
+  const extensionProfile = useCapsuleStore((s) => s.extensionProfile);
+  const profileName = isLocal ? (extensionProfile ?? 'Not signed in') : (currentUserEmail ?? '');
+  // With a profile the user is already in; Google is then only needed for cloud sync.
+  const signInLabel = extensionProfile ? 'Connect Google' : 'Sign in';
   const logout = useCapsuleStore((s) => s.logout);
   const searchQuery = useCapsuleStore((s) => s.searchQuery);
   const setSearchQuery = useCapsuleStore((s) => s.setSearchQuery);
@@ -133,21 +138,21 @@ export function TopNav() {
 
         <div
           className="hidden items-center gap-1.5 text-[13px] text-muted-foreground xl:flex"
-          title={currentUserEmail ?? 'Signed in'}
+          title={profileName}
         >
           <User className="h-4 w-4" />
-          <span className="max-w-[200px] truncate">{currentUserEmail}</span>
+          <span className="max-w-[200px] truncate">{profileName}</span>
         </div>
 
         <Button
           variant="ghost"
           size="sm"
           onClick={logout}
-          title="Sign out"
+          title={isLocal ? 'Sign in with Google for cloud sync' : 'Sign out'}
           className="text-xs text-muted-foreground hover:text-foreground"
         >
-          <LogOut className="h-4 w-4" />
-          Sign out
+          {isLocal ? <LogIn className="h-4 w-4" /> : <LogOut className="h-4 w-4" />}
+          {isLocal ? signInLabel : 'Sign out'}
         </Button>
       </div>
     </header>

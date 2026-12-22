@@ -48,7 +48,7 @@ Audit date: 22 December 2026. "Fixed" means changed and covered by a test.
 - Topic, decision and error detection is rule-based. It is strongest in English and has basic support for Telugu
   and Hindi phrases. Check the summary before an important transfer.
 - Poe, Mistral and HuggingChat captures are always "not verified".
-- The dashboard needs Supabase settings to sign in, and the bridge works only on `http://localhost:5173`.
+- The dashboard needs Supabase settings only for Google sign-in and cloud sync. The bridge works only on `http://localhost:5173`.
 
 ## Roadmap
 

@@ -6,6 +6,7 @@ import { useCapsuleStore } from '@/store/useCapsuleStore';
 
 export function GmailLoginScreen() {
   const loginWithGoogle = useCapsuleStore((s) => s.loginWithGoogle);
+  const continueWithoutAccount = useCapsuleStore((s) => s.continueWithoutAccount);
   const authError = useCapsuleStore((s) => s.authError);
   const isAuthLoading = useCapsuleStore((s) => s.isAuthLoading);
 
@@ -21,7 +22,7 @@ export function GmailLoginScreen() {
             </div>
           </div>
           <p className="text-sm leading-relaxed text-muted-foreground">
-            Sign in with your Google (@gmail.com) account to see the capsules from this browser session.
+            Open your saved chats from this browser session. You only need an account for cloud sync.
           </p>
         </CardHeader>
 
@@ -44,6 +45,14 @@ export function GmailLoginScreen() {
               {authError}
             </div>
           )}
+
+          <Button
+            type="button"
+            className="h-11 w-full text-sm font-semibold"
+            onClick={() => void continueWithoutAccount()}
+          >
+            Continue without signing in
+          </Button>
 
           <Button
             type="button"
@@ -76,7 +85,7 @@ export function GmailLoginScreen() {
           <div className="flex items-start gap-2 rounded-md border border-border bg-background p-3 text-[13px] leading-relaxed text-muted-foreground">
             <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
             <span>
-              Closing the browser signs you out and erases your capsules. Export the ones you want to keep.
+              Closing the browser erases your capsules, with or without an account. Export the ones you want to keep.
             </span>
           </div>
         </CardContent>

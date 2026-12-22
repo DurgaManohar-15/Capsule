@@ -58,7 +58,7 @@ try {
   // --- Capture ---
   const chat = await context.newPage();
   await chat.goto('https://chatgpt.com/c/1');
-  await chat.locator('#contextbridge-top-root button').click();
+  await chat.locator('#contextbridge-inline-root button').click();
   const fromEnd = () =>
     chat.evaluate(() => {
       const el = document.getElementById('scroller');
@@ -94,23 +94,37 @@ try {
   step('left no copy of the transcript in the website\'s own storage');
 
   // --- Dashboard ---
-  const openDashboard = async () => {
-    await context.route('https://e2e.supabase.co/**', (route) => route.fulfill({ status: 200, json: {} }));
-    const page = await context.newPage();
-    await page.addInitScript((email) => {
+  await context.route('https://e2e.supabase.co/**', (route) => route.fulfill({ status: 200, json: {} }));
+  const openDashboard = async (query = '') => {
+    const tab = await context.newPage();
+    await tab.goto(`http://localhost:5173/${query}`);
+    return tab;
+  };
+  const googleButton = (tab) => tab.getByRole('button', { name: 'Sign in with Google' });
+  /** Puts a login in place as Google sign-in would. */
+  const signIn = async (tab) => {
+    await googleButton(tab).waitFor();
+    await tab.evaluate((email) => {
       const expires = Math.floor(Date.now() / 1000) + 36_000;
       const part = (o) => btoa(JSON.stringify(o)).replace(/=+$/, '');
-      sessionStorage.setItem('sb-e2e-auth-token', JSON.stringify({
+      localStorage.setItem('contextbridge_auth', JSON.stringify({
         access_token: `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: 'u1', exp: expires, email })}.x`,
         refresh_token: 'r', token_type: 'bearer', expires_in: 36_000, expires_at: expires,
         user: { id: 'u1', email, aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01' },
       }));
     }, EMAIL);
-    await page.goto('http://localhost:5173');
-    return page;
+    await tab.reload();
   };
+  /** Records whether the sign-in screen appears at any moment, even briefly. */
+  const watchForLogin = () => context.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.body?.innerText.includes('Sign in with Google')) window.sawLogin = true;
+    }).observe(document, { childList: true, subtree: true });
+  });
   await until(async () => (await fetch('http://localhost:5173')).ok, 'dashboard server', 30_000);
+  await watchForLogin();
   const page = await openDashboard();
+  await signIn(page);
   await page.getByText('Shop backend').first().waitFor();
   if (process.env.E2E_SHOTS) {
     await page.waitForTimeout(800);
@@ -145,7 +159,7 @@ try {
   const claude = await context.newPage();
   await claude.goto('https://claude.ai/new');
   await claude.locator('.ProseMirror').fill('My own draft');
-  await claude.locator('#contextbridge-top-root button').click();
+  await claude.locator('#contextbridge-inline-root button').click();
   await claude.locator('.cb-item', { hasText: 'Shop backend' }).click();
   await until(async () => (await claude.locator('.ProseMirror').innerText()).includes('use my own words'), 'prompt inserted');
   const text = await claude.locator('.ProseMirror').innerText();
@@ -186,7 +200,62 @@ try {
   await page.getByText('Nothing saved in this session').waitFor();
   step('Clear All empties the extension and the open dashboard, and nothing comes back');
 
+  // --- Staying signed in ---
+  const second = await openDashboard();
+  await second.getByText('Nothing saved in this session').waitFor();
+  await second.waitForTimeout(900);
+  assert.equal(await second.evaluate(() => window.sawLogin), undefined);
+  step('a new dashboard tab is already signed in, without a flash of the sign-in screen');
+  await second.getByRole('button', { name: 'Sign out' }).click();
+  await googleButton(second).waitFor();
+  await googleButton(page).waitFor();
+  await second.reload();
+  await googleButton(second).waitFor();
+  await second.close();
+  step('signing out shows the sign-in screen in every tab');
+
+  // --- Without an account ---
+  await worker.evaluate((email) => chrome.storage.session.set({ contextbridge_session_gmail: email }), EMAIL);
+  await chat.bringToFront();
+  await chat.getByRole('button', { name: 'Save Current Conversation' }).click();
+  await until(async () => (await stored()).length === 1, 'saved for local mode', 90_000);
+  const viaProfile = await openDashboard();
+  await viaProfile.getByText('Shop backend').first().waitFor();
+  assert.equal(await viaProfile.evaluate(() => window.sawLogin), undefined);
+  await viaProfile.getByText(EMAIL).first().waitFor({ state: 'attached' });
+  if (process.env.E2E_SHOTS) await viaProfile.screenshot({ path: `${process.env.E2E_SHOTS}/profile.png` });
+  await viaProfile.getByRole('button', { name: 'Connect Google' }).click();
+  await googleButton(viaProfile).waitFor();
+  await viaProfile.close();
+  step('with a profile in the extension the dashboard opens directly');
+  const local = await openDashboard('?error_description=Unable+to+exchange+external+code:+4/0A');
+  await local.getByText('not set up correctly in Supabase').waitFor();
+  if (process.env.E2E_SHOTS) await local.screenshot({ path: `${process.env.E2E_SHOTS}/login.png` });
+  await local.getByRole('button', { name: 'Continue without signing in' }).click();
+  await local.getByText('Shop backend').first().waitFor();
+  await local.reload();
+  await local.getByText('Shop backend').first().click();
+  await local.getByLabel('1. Original Objective').fill('Edited without an account');
+  await local.getByRole('button', { name: 'Save Changes' }).click();
+  await until(
+    async () => (await stored())[0].summary.originalObjective === 'Edited without an account',
+    'local edit reached the extension',
+  );
+  assert.equal((await stored())[0].ownerEmail, EMAIL);
+  await local.getByRole('button', { name: 'Back' }).click();
+  await local.getByRole('button', { name: 'Clear All' }).click();
+  await local.getByRole('button', { name: 'Delete it everywhere' }).click();
+  await until(async () => (await stored()).length === 0, 'local clear reached the extension');
+  await local.close();
+  step('the dashboard works without signing in: view, edit, reload and clear');
+
   // --- Closing the browser ---
+  await page.evaluate(() => localStorage.removeItem('contextbridge_local_mode'));
+  await worker.evaluate(() => chrome.storage.session.remove('contextbridge_session_gmail'));
+  await page.reload();
+  await signIn(page);
+  await page.getByText('Nothing saved in this session').waitFor();
+  await chat.bringToFront();
   await chat.getByRole('button', { name: 'Save Current Conversation' }).click();
   await until(async () => (await stored()).length === 1, 'saved before closing', 90_000);
   await page.getByText('Shop backend').first().waitFor();
@@ -196,6 +265,9 @@ try {
   worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
   assert.equal((await stored()).length, 0);
   const again = await openDashboard();
+  await googleButton(again).waitFor();
+  assert.equal(await again.evaluate(() => localStorage.getItem('contextbridge_auth')), null);
+  await again.getByRole('button', { name: 'Continue without signing in' }).click();
   await again.getByText('Nothing saved in this session').waitFor();
   await again.waitForTimeout(900);
   await again.getByText('Nothing saved in this session').waitFor();

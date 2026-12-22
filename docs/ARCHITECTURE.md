@@ -55,8 +55,9 @@ All are `window.postMessage` on the dashboard's own origin.
 
 | Message | Direction | Meaning |
 |---|---|---|
-| `CONTEXTBRIDGE_EXT_READY` | extension → page | The extension has started |
-| `CONTEXTBRIDGE_DASHBOARD_READY` `{email}` | page → extension | Who is signed in |
+| `CONTEXTBRIDGE_DASHBOARD_HELLO` | page → extension | Asks for `EXT_READY` again |
+| `CONTEXTBRIDGE_EXT_READY` `{profile}` | extension → page | The extension has started, and its chosen profile. With one, the dashboard skips the sign-in screen |
+| `CONTEXTBRIDGE_DASHBOARD_READY` `{email, local}` | page → extension | Who is signed in, or `local: true` when used without an account |
 | `CONTEXTBRIDGE_EXT_CAPSULES_SYNC` `{capsules, deleted, browserSession}` | extension → page | That profile's capsules and deletions; repeated on every change |
 | `CONTEXTBRIDGE_DASHBOARD_UPSERT` `{capsule}` | page → extension | An edit; applied only if newer |
 | `CONTEXTBRIDGE_DASHBOARD_DELETE` `{ids}` | page → extension | Deletions |

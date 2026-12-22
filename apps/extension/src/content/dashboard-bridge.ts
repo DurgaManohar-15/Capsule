@@ -1,6 +1,7 @@
 import { normalizeEmail, validateCapsuleImport } from '@contextbridge/shared';
 import {
   deleteStoredCapsule,
+  getActiveGmail,
   getBrowserSessionId,
   getDeletedCapsules,
   getStoredCapsules,
@@ -16,13 +17,17 @@ export const DASHBOARD_ORIGIN = 'http://localhost:5173';
  * profile's capsules, and sends back its edits and deletions.
  */
 export function initDashboardBridge(): void {
-  let email: string | null = null;
+  /** null until the dashboard is open; `local` when it is used without an account. */
+  let mode: 'account' | 'local' | null = null;
+  let accountEmail: string | null = null;
+  const owner = () => (mode === 'account' ? Promise.resolve(accountEmail) : getActiveGmail());
 
   const post = (message: Record<string, unknown>) =>
     window.postMessage(message, window.location.origin);
 
   const pushCapsules = async () => {
-    if (!email) return;
+    if (!mode) return;
+    const email = await owner();
     const [capsules, deleted, browserSession] = await Promise.all([
       getStoredCapsules(email),
       getDeletedCapsules(),
@@ -31,25 +36,41 @@ export function initDashboardBridge(): void {
     post({ type: 'CONTEXTBRIDGE_EXT_CAPSULES_SYNC', capsules, deleted, browserSession });
   };
 
+  /** Lets the dashboard skip its sign-in screen when a profile is already chosen here. */
+  const announceReady = async () =>
+    post({ type: 'CONTEXTBRIDGE_EXT_READY', profile: await getActiveGmail() });
+
   const handle = async (data: Record<string, unknown>) => {
     switch (data.type) {
+      case 'CONTEXTBRIDGE_DASHBOARD_HELLO':
+        await announceReady();
+        return;
       case 'CONTEXTBRIDGE_DASHBOARD_READY':
-        if (typeof data.email !== 'string' || !data.email) return;
-        email = normalizeEmail(data.email);
-        await setActiveGmail(email);
+        if (data.local === true) {
+          mode = 'local';
+        } else {
+          if (typeof data.email !== 'string' || !data.email) return;
+          mode = 'account';
+          accountEmail = normalizeEmail(data.email);
+          await setActiveGmail(accountEmail);
+        }
         await pushCapsules();
         return;
       case 'CONTEXTBRIDGE_DASHBOARD_SIGNED_OUT':
-        email = null;
-        await setActiveGmail(null);
+        mode = null;
+        // Without an account the dashboard never chose the profile, so it must not reset it.
+        if (data.local !== true) await setActiveGmail(null);
         return;
       case 'CONTEXTBRIDGE_DASHBOARD_UPSERT': {
         const capsule = validateCapsuleImport(data.capsule).capsule;
-        if (email && capsule) await saveIfNewer({ ...capsule, ownerEmail: email });
+        if (mode && capsule) {
+          await saveIfNewer({ ...capsule, ownerEmail: (await owner()) ?? undefined });
+        }
         return;
       }
       case 'CONTEXTBRIDGE_DASHBOARD_DELETE': {
-        if (!email || !Array.isArray(data.ids)) return;
+        if (!mode || !Array.isArray(data.ids)) return;
+        const email = await owner();
         const own = new Set((await getStoredCapsules(email)).map((c) => c.id));
         for (const id of data.ids) if (own.has(id)) await deleteStoredCapsule(id, email);
       }
@@ -66,6 +87,6 @@ export function initDashboardBridge(): void {
   });
   onCapsulesChanged(() => void pushCapsules());
 
-  // Nothing is sent until the dashboard answers with the signed-in profile.
-  post({ type: 'CONTEXTBRIDGE_EXT_READY' });
+  // No capsules are sent until the dashboard answers.
+  void announceReady();
 }

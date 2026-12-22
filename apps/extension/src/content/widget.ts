@@ -11,7 +11,6 @@ import type { PlatformAdapter } from './adapters/types';
 import { captureAndSave, describeCapture } from './capture-session';
 import { transferPrompt, TRANSFER_MESSAGES } from './transfer';
 
-const TOP_HOST_ID = 'contextbridge-top-root';
 const INLINE_HOST_ID = 'contextbridge-inline-root';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -176,7 +175,6 @@ function shadowRoot(host: HTMLElement, className = ''): HTMLElement {
 export class InPageCapsuleWidget {
   private adapter: PlatformAdapter;
   private popoverOpen = false;
-  private popoverAnchor: 'top' | 'inline' = 'top';
   private isCapturing = false;
   private statusText: { type: 'success' | 'warning' | 'error'; text: string } | null = null;
   private popoverHost: HTMLElement | null = null;
@@ -190,27 +188,12 @@ export class InPageCapsuleWidget {
   }
 
   mount(): void {
-    this.mountTopPill();
     this.mountInlineComposerButton();
     // Follow the site when the user switches between light and dark.
-    const dark = pageIsDark();
-    for (const id of [TOP_HOST_ID, INLINE_HOST_ID]) {
-      document.getElementById(id)?.shadowRoot?.querySelector('.cb-root')?.classList.toggle('cb-dark', dark);
-    }
-  }
-
-  private mountTopPill(): void {
-    if (document.getElementById(TOP_HOST_ID)) return;
-
-    const host = document.createElement('div');
-    host.id = TOP_HOST_ID;
-    host.style.position = 'fixed';
-    host.style.top = '10px';
-    host.style.right = '175px';
-    host.style.zIndex = '2147483640';
-
-    shadowRoot(host).appendChild(this.pill('top'));
-    document.body.appendChild(host);
+    document
+      .getElementById(INLINE_HOST_ID)
+      ?.shadowRoot?.querySelector('.cb-root')
+      ?.classList.toggle('cb-dark', pageIsDark());
   }
 
   mountInlineComposerButton(): void {
@@ -223,7 +206,7 @@ export class InPageCapsuleWidget {
     host.style.display = 'inline-flex';
     host.style.alignItems = 'center';
 
-    shadowRoot(host, 'cb-inline').appendChild(this.pill('inline'));
+    shadowRoot(host, 'cb-inline').appendChild(this.pill());
 
     if (anchor.insertBefore && anchor.insertBefore.parentElement === anchor.container) {
       anchor.container.insertBefore(host, anchor.insertBefore);
@@ -232,24 +215,23 @@ export class InPageCapsuleWidget {
     }
   }
 
-  private pill(source: 'top' | 'inline'): HTMLButtonElement {
+  private pill(): HTMLButtonElement {
     const pill = button('cb-pill', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      void this.togglePopover(source);
+      void this.togglePopover();
     });
     pill.title = 'ContextBridge: save this chat or paste a capsule';
     pill.append(icon('capsule'), el('span', '', 'Capsule'));
     return pill;
   }
 
-  private async togglePopover(source: 'top' | 'inline'): Promise<void> {
-    if (this.popoverOpen && this.popoverAnchor === source) {
+  private async togglePopover(): Promise<void> {
+    if (this.popoverOpen) {
       this.closePopover();
       return;
     }
     this.popoverOpen = true;
-    this.popoverAnchor = source;
     this.statusText = null;
     this.confirmingClear = false;
     await this.renderPopover();
@@ -343,20 +325,23 @@ export class InPageCapsuleWidget {
     if (this.confirmingClear) root.querySelector<HTMLButtonElement>('.cb-cancel')?.focus();
   }
 
+  /** Opens next to the button, on whichever side of it has more room. */
   private position(panel: HTMLElement): void {
-    const pill = document
-      .getElementById(this.popoverAnchor === 'top' ? TOP_HOST_ID : INLINE_HOST_ID)
-      ?.getBoundingClientRect();
-    if (this.popoverAnchor === 'top') {
-      panel.style.top = '54px';
-      panel.style.right = '20px';
-      return;
+    const pill = document.getElementById(INLINE_HOST_ID)?.getBoundingClientRect();
+    const top = pill?.top ?? window.innerHeight - 76;
+    const bottom = pill?.bottom ?? window.innerHeight - 44;
+    const roomBelow = window.innerHeight - bottom;
+    let room: number;
+    if (top >= roomBelow) {
+      panel.style.bottom = `${window.innerHeight - top + 8}px`;
+      room = top;
+    } else {
+      panel.style.top = `${bottom + 8}px`;
+      room = roomBelow;
     }
-    const above = pill ? window.innerHeight - pill.top + 8 : 84;
+    panel.style.maxHeight = `${Math.min(520, room - 24)}px`;
     const right = pill ? window.innerWidth - pill.right : 24;
-    panel.style.bottom = `${Math.max(16, above)}px`;
     panel.style.right = `${Math.min(Math.max(16, right), Math.max(16, window.innerWidth - 352))}px`;
-    panel.style.maxHeight = `min(520px, calc(100vh - ${Math.max(16, above) + 16}px))`;
   }
 
   /** The line above the list. Clear All turns it into a question with two plain buttons. */

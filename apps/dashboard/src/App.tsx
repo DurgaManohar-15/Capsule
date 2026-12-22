@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { validateCapsuleImport, type ContextCapsule } from '@contextbridge/shared';
 import { GmailLoginScreen } from '@/components/auth/GmailLoginScreen';
 import { Sidebar } from '@/components/layout/Sidebar';
@@ -7,9 +7,59 @@ import { DashboardPage } from '@/pages/DashboardPage';
 import { eraseIfBrowserWasClosed, eraseIfExtensionRestarted } from '@/lib/browser-session';
 import { extensionBridge } from '@/lib/extension-bridge';
 import { SettingsPage } from '@/pages/SettingsPage';
-import { useCapsuleStore } from '@/store/useCapsuleStore';
+import { LOCAL_PROFILE, useCapsuleStore } from '@/store/useCapsuleStore';
+
+/** How long to wait before showing the sign-in screen, so it does not flash up for no reason. */
+const EXTENSION_WAIT_MS = 700;
+const LOGIN_WAIT_MS = 4000;
+
+/**
+ * Decides between the sign-in screen and the dashboard. Someone who already has a profile in
+ * the extension goes straight in; the sign-in screen is only for people with neither.
+ */
+function useStartScreen(): 'waiting' | 'login' | 'dashboard' {
+  const currentUserEmail = useCapsuleStore((s) => s.currentUserEmail);
+  const isAuthLoading = useCapsuleStore((s) => s.isAuthLoading);
+  const authError = useCapsuleStore((s) => s.authError);
+  const loginRequested = useCapsuleStore((s) => s.loginRequested);
+  const extensionProfile = useCapsuleStore((s) => s.extensionProfile);
+  const continueWithoutAccount = useCapsuleStore((s) => s.continueWithoutAccount);
+  const [extensionChecked, setExtensionChecked] = useState(false);
+  const [waitedLong, setWaitedLong] = useState(false);
+
+  useEffect(() => {
+    const onReady = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      if (event.data?.type !== 'CONTEXTBRIDGE_EXT_READY') return;
+      const { profile } = event.data;
+      useCapsuleStore.setState({ extensionProfile: typeof profile === 'string' ? profile : null });
+      setExtensionChecked(true);
+    };
+    window.addEventListener('message', onReady);
+    extensionBridge.hello();
+    const short = setTimeout(() => setExtensionChecked(true), EXTENSION_WAIT_MS);
+    const long = setTimeout(() => setWaitedLong(true), LOGIN_WAIT_MS);
+    return () => {
+      window.removeEventListener('message', onReady);
+      clearTimeout(short);
+      clearTimeout(long);
+    };
+  }, []);
+
+  const enter =
+    !currentUserEmail && !isAuthLoading && !authError && !loginRequested && Boolean(extensionProfile);
+  useEffect(() => {
+    if (enter) void continueWithoutAccount();
+  }, [enter, continueWithoutAccount]);
+
+  if (currentUserEmail) return 'dashboard';
+  if (authError || loginRequested) return 'login';
+  if (enter) return 'waiting';
+  return (isAuthLoading || !extensionChecked) && !waitedLong ? 'waiting' : 'login';
+}
 
 export function App() {
+  const screen = useStartScreen();
   const currentUserEmail = useCapsuleStore((s) => s.currentUserEmail);
   const initialize = useCapsuleStore((s) => s.initialize);
   const mergeCapsules = useCapsuleStore((s) => s.mergeCapsules);
@@ -29,6 +79,8 @@ export function App() {
   // Listen for capsules bridged from the ContextBridge Chrome extension
   useEffect(() => {
     if (!currentUserEmail) return;
+    const isLocal = currentUserEmail === LOCAL_PROFILE;
+    const announce = () => extensionBridge.announce(isLocal ? null : currentUserEmail);
 
     const receive = async (incoming: unknown[], deleted: unknown, browserSession: unknown) => {
       await eraseIfBrowserWasClosed();
@@ -41,7 +93,7 @@ export function App() {
       const own = incoming
         .map((raw) => validateCapsuleImport(raw).capsule)
         .filter((c): c is ContextCapsule => Boolean(c))
-        .filter((c) => !c.ownerEmail || c.ownerEmail === currentUserEmail);
+        .filter((c) => isLocal || !c.ownerEmail || c.ownerEmail === currentUserEmail);
       const plan = await mergeCapsules(own);
       plan.sendBack.forEach(extensionBridge.upsert);
       if (plan.deleteRemote.length > 0) extensionBridge.remove(plan.deleteRemote);
@@ -52,7 +104,7 @@ export function App() {
     const handleMessage = (event: MessageEvent) => {
       if (event.source !== window || event.origin !== window.location.origin) return;
       if (event.data?.type === 'CONTEXTBRIDGE_EXT_READY') {
-        extensionBridge.announce(currentUserEmail);
+        announce();
       } else if (
         event.data?.type === 'CONTEXTBRIDGE_EXT_CAPSULES_SYNC' &&
         Array.isArray(event.data.capsules)
@@ -70,13 +122,18 @@ export function App() {
 
     window.addEventListener('message', handleMessage);
     // Whichever side starts last begins the exchange, so load order does not matter.
-    extensionBridge.announce(currentUserEmail);
+    announce();
     return () => window.removeEventListener('message', handleMessage);
   }, [currentUserEmail, mergeCapsules, applyDeletions, reload]);
 
-  if (!currentUserEmail) {
-    return <GmailLoginScreen />;
+  if (screen === 'waiting') {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-rail text-sm text-white" role="status">
+        Opening your capsules...
+      </div>
+    );
   }
+  if (screen === 'login') return <GmailLoginScreen />;
 
   return (
     <div className="flex h-screen overflow-hidden bg-background text-foreground">

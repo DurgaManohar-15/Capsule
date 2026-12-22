@@ -9,7 +9,7 @@ describe('InPageCapsuleWidget', () => {
     document.body.innerHTML = '';
   });
 
-  it('mounts both top capsule pill and inline composer button next to Think/Send on ChatGPT', () => {
+  it('mounts one button, next to Think/Send on ChatGPT', () => {
     document.body.innerHTML = `
       <form>
         <textarea id="prompt-textarea"></textarea>
@@ -23,7 +23,7 @@ describe('InPageCapsuleWidget', () => {
     const widget = new InPageCapsuleWidget(new ChatGPTAdapter());
     widget.mount();
 
-    expect(document.getElementById('contextbridge-top-root')).not.toBeNull();
+    expect(document.getElementById('contextbridge-top-root')).toBeNull();
     const inlineHost = document.getElementById('contextbridge-inline-root');
     expect(inlineHost).not.toBeNull();
     expect(inlineHost?.parentElement?.getAttribute('data-testid')).toBe(
@@ -31,7 +31,7 @@ describe('InPageCapsuleWidget', () => {
     );
   });
 
-  it('mounts both top capsule pill and inline button on Gemini', () => {
+  it('mounts one button in the text area on Gemini', () => {
     document.body.innerHTML = `
       <rich-textarea>
         <div class="ql-editor" contenteditable="true"></div>
@@ -44,7 +44,7 @@ describe('InPageCapsuleWidget', () => {
     const widget = new InPageCapsuleWidget(new GeminiAdapter());
     widget.mount();
 
-    expect(document.getElementById('contextbridge-top-root')).not.toBeNull();
+    expect(document.getElementById('contextbridge-top-root')).toBeNull();
     expect(document.getElementById('contextbridge-inline-root')).not.toBeNull();
   });
 });
@@ -72,8 +72,9 @@ describe('capsule panel', () => {
       remove: async (keys: string | string[]) => [keys].flat().forEach((k) => delete session[k]),
     };
     vi.stubGlobal('chrome', { runtime: { id: 'x' }, storage: { local: area, session: area } });
+    document.body.innerHTML = '<form><textarea id="prompt-textarea"></textarea><div><button>Send</button></div></form>';
     new InPageCapsuleWidget(new ChatGPTAdapter()).mount();
-    document.getElementById('contextbridge-top-root')!.shadowRoot!.querySelector('button')!.click();
+    document.getElementById('contextbridge-inline-root')!.shadowRoot!.querySelector('button')!.click();
     await new Promise((r) => setTimeout(r, 20));
   });
   afterEach(() => vi.unstubAllGlobals());

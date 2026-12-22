@@ -5,16 +5,28 @@ import { eraseCapsules } from '@/lib/db';
  * was closed: a cookie that browsers drop on exit, and the session number the extension
  * renews at every browser start (it also works when the browser restores its old tabs).
  */
+export const AUTH_STORAGE_KEY = 'contextbridge_auth';
+export const LOCAL_MODE_KEY = 'contextbridge_local_mode';
 const COOKIE = 'contextbridge_session';
 const USED_BEFORE_KEY = 'contextbridge_used_before';
 const EXTENSION_SESSION_KEY = 'contextbridge_browser_session';
 
+function forgetLogin(): void {
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(AUTH_STORAGE_KEY) || key === LOCAL_MODE_KEY) localStorage.removeItem(key);
+  }
+}
+
 let startCheck: Promise<void> | null = null;
 
-/** Erases capsules left from an earlier browser session. Runs once per page load. */
+/**
+ * Erases the login and capsules left from an earlier browser session. Runs once per page load.
+ * The login is removed before the first await, so call this before reading it.
+ */
 export function eraseIfBrowserWasClosed(): Promise<void> {
   startCheck ??= (async () => {
     if (document.cookie.split('; ').some((c) => c.startsWith(`${COOKIE}=`))) return;
+    forgetLogin();
     if (localStorage.getItem(USED_BEFORE_KEY)) {
       await eraseCapsules();
       localStorage.removeItem(EXTENSION_SESSION_KEY);
