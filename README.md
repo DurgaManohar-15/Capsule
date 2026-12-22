@@ -61,7 +61,7 @@ npm run test
 Run the end-to-end test (real browser, local copies of the AI pages):
 ```bash
 npx playwright install chromium
-npm run build:extension
+VITE_DASHBOARD_URL=http://localhost:5173 npm run build:extension
 npm run test:e2e
 ```
 
