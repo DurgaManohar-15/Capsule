@@ -1,51 +1,43 @@
-import type { ContextCapsule } from '@contextbridge/shared';
-
-const DB_NAME = 'contextbridge_ext_db';
-const DB_VERSION = 1;
+/**
+ * Older versions kept a second copy of every capsule in IndexedDB. In a content script that
+ * database belongs to the AI website, which could read it. Capsules now live only in the
+ * extension's private storage; this module moves leftovers out and deletes the old database.
+ */
+const LEGACY_DB_NAME = 'contextbridge_ext_db';
 const STORE_CAPSULES = 'capsules';
 
-function openExtensionDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
+async function legacyDbExists(): Promise<boolean> {
+  if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return false;
+  return (await indexedDB.databases()).some((db) => db.name === LEGACY_DB_NAME);
+}
 
-    request.onupgradeneeded = () => {
-      const db = request.result;
+function readAll(): Promise<unknown[]> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(LEGACY_DB_NAME);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
       if (!db.objectStoreNames.contains(STORE_CAPSULES)) {
-        const store = db.createObjectStore(STORE_CAPSULES, { keyPath: 'id' });
-        store.createIndex('updatedAt', 'updatedAt', { unique: false });
+        db.close();
+        resolve([]);
+        return;
       }
+      const request = db.transaction(STORE_CAPSULES, 'readonly').objectStore(STORE_CAPSULES).getAll();
+      request.onsuccess = () => {
+        db.close();
+        resolve(request.result);
+      };
+      request.onerror = () => {
+        db.close();
+        reject(request.error);
+      };
     };
-
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Failed to open extension IndexedDB'));
   });
 }
 
-export async function saveCapsuleToIndexedDb(capsule: ContextCapsule): Promise<void> {
-  if (typeof indexedDB === 'undefined') return;
-  const db = await openExtensionDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_CAPSULES, 'readwrite');
-    const store = tx.objectStore(STORE_CAPSULES);
-    const req = store.put(capsule);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error ?? new Error('Failed to save capsule to IndexedDB'));
-  });
-}
-
-export async function getCapsulesFromIndexedDb(): Promise<ContextCapsule[]> {
-  if (typeof indexedDB === 'undefined') return [];
-  const db = await openExtensionDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_CAPSULES, 'readonly');
-    const store = tx.objectStore(STORE_CAPSULES);
-    const req = store.getAll();
-    req.onsuccess = () => {
-      const items = (req.result as ContextCapsule[]).sort(
-        (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-      );
-      resolve(items);
-    };
-    req.onerror = () => reject(req.error ?? new Error('Failed to read capsules from IndexedDB'));
-  });
+/** Hands every old capsule to `save`. The old database is deleted only if all saves succeed. */
+export async function moveLegacyCapsules(save: (raw: unknown) => Promise<void>): Promise<void> {
+  if (!(await legacyDbExists())) return;
+  for (const raw of await readAll()) await save(raw);
+  indexedDB.deleteDatabase(LEGACY_DB_NAME);
 }

@@ -1,33 +1,38 @@
-import {
-  detectPlatformFromUrl,
-  type AIPlatform,
-  type ConversationMessage,
-} from '@contextbridge/shared';
-import {
-  extractFormattedContent,
-  findComposerAnchorFromSelectors,
-  insertTextIntoInput,
-} from './dom-utils';
-import type { PlatformAdapter } from './types';
+import { detectPlatformFromUrl, type AIPlatform, type MessageRole } from '@contextbridge/shared';
+import { DomAdapter, type MessageNode } from './base';
 
 /**
- * Isolated fallback selectors for Perplexity, DeepSeek, Grok, Poe, Mistral,
- * and other AI web chat interfaces.
+ * Best-effort selectors for sites without their own adapter (Poe, Mistral, HuggingChat...).
+ * Captures made here are always reported as "unverified".
  */
 export const GENERIC_CHAT_SELECTORS = {
-  messageNodes:
-    '[data-message-author-role], [data-role], [data-testid*="message" i], article, .prose',
-  composerInput:
-    'textarea:not([disabled]), div[role="textbox"][contenteditable="true"], [contenteditable="true"]',
-  usageLimitContainers: '[role="alert"]',
+  withRole: '[data-message-author-role], [data-role], [data-message-role], [data-author]',
+  roleAttributes: ['data-message-author-role', 'data-message-role', 'data-role', 'data-author'],
+  likelyMessages:
+    '[data-testid*="user-message" i], [data-testid*="assistant-message" i], [data-testid*="bot-message" i], [data-message-id], [class*="ChatMessage_messageRow" i], article, .prose',
 } as const;
 
-export class GenericWebAdapter implements PlatformAdapter {
+const USER = /\b(?:user|human|query|you|right)\b|user[-_]?message/i;
+const ASSISTANT = /\b(?:assistant|ai|bot|model|left)\b|(?:assistant|bot|ai)[-_]?message/i;
+
+export class GenericWebAdapter extends DomAdapter {
   get platform(): AIPlatform {
     return detectPlatformFromUrl(window.location.href) ?? 'other';
   }
+  protected readonly titleSuffix = /$^/;
+  protected readonly fallbackTitle = 'AI Conversation';
+  protected readonly selectors = {
+    composer: [
+      'form textarea:not([disabled])',
+      'textarea:not([disabled])',
+      'div[role="textbox"][contenteditable="true"]',
+      '[contenteditable="true"]',
+    ],
+    usageLimit: '[role="alert"]',
+  } as const;
+  protected readonly usageLimitPatterns = [/\b(?:limit reached|quota|too many requests|rate limit)\b/i];
 
-  matchesUrl(url: string): boolean {
+  override matchesUrl(url: string): boolean {
     try {
       const parsed = new URL(url);
       return parsed.protocol === 'http:' || parsed.protocol === 'https:';
@@ -36,59 +41,32 @@ export class GenericWebAdapter implements PlatformAdapter {
     }
   }
 
-  getConversationTitle(): string {
-    return document.title.trim() || 'AI Conversation';
-  }
-
-  extractMessages(): ConversationMessage[] {
-    const nodes = Array.from(
-      document.querySelectorAll(GENERIC_CHAT_SELECTORS.messageNodes),
-    );
-    const messages: ConversationMessage[] = [];
-    const seenTexts = new Set<string>();
-
-    nodes.forEach((node) => {
-      const attrRole =
-        node.getAttribute('data-message-author-role') ??
-        node.getAttribute('data-role') ??
-        node.getAttribute('data-testid') ??
-        '';
-      const isUser = /user|human|query/i.test(attrRole);
-      const role = isUser ? 'user' : 'assistant';
-
-      const { content, codeSnippets } = extractFormattedContent(node);
-      if (!content || seenTexts.has(content)) return;
-      seenTexts.add(content);
-
-      messages.push({
-        id: `generic-msg-${messages.length + 1}`,
-        role,
-        content,
-        sequenceNumber: messages.length + 1,
-        codeSnippets: codeSnippets.length > 0 ? codeSnippets : undefined,
-      });
+  protected findMessageNodes(): MessageNode[] {
+    // This page is never fully trusted, whatever attributes it has.
+    this.rolesReliable = false;
+    const withRole = this.query(GENERIC_CHAT_SELECTORS.withRole).flatMap((element) => {
+      const value = GENERIC_CHAT_SELECTORS.roleAttributes
+        .map((name) => element.getAttribute(name))
+        .find(Boolean);
+      const role = this.parseRole(value ?? '');
+      return role ? [{ element, role }] : [];
     });
+    if (withRole.length > 0) return withRole;
 
-    return messages;
+    const nodes = this.query(GENERIC_CHAT_SELECTORS.likelyMessages);
+    const roles = nodes.map((el) =>
+      this.parseRole(`${el.getAttribute('data-testid') ?? ''} ${el.getAttribute('class') ?? ''}`),
+    );
+    return nodes.map((element, index) => ({
+      element,
+      // Without any marker, assume the usual question/answer order.
+      role: roles[index] ?? (index % 2 === 0 ? 'user' : 'assistant'),
+    }));
   }
 
-  detectUsageLimit(): boolean {
-    const alerts = document.querySelectorAll(GENERIC_CHAT_SELECTORS.usageLimitContainers);
-    for (const el of Array.from(alerts)) {
-      const text = el.textContent?.trim() ?? '';
-      if (/\b(limit|quota|too many requests|rate limit)\b/i.test(text)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  insertPrompt(prompt: string): boolean {
-    const inputEl = document.querySelector(GENERIC_CHAT_SELECTORS.composerInput);
-    return insertTextIntoInput(inputEl, prompt);
-  }
-
-  getComposerAnchor() {
-    return findComposerAnchorFromSelectors(GENERIC_CHAT_SELECTORS.composerInput);
+  private parseRole(value: string): MessageRole | null {
+    if (/\bsystem\b/i.test(value)) return 'system';
+    if (USER.test(value)) return 'user';
+    return ASSISTANT.test(value) ? 'assistant' : null;
   }
 }

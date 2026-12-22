@@ -19,10 +19,9 @@ import {
   type AIPlatform,
   type ContextCapsule,
 } from '@contextbridge/shared';
-import { buildCapturedCapsule } from '@/capture/create-capsule';
-import type { ExtractionResult } from '@/content/adapters/types';
 import {
   clearStoredCapsules,
+  countHiddenCapsules,
   deleteStoredCapsule,
   getActiveGmail,
   getGeminiApiKey,
@@ -34,15 +33,11 @@ import {
 
 const DEFAULT_DASHBOARD_URL = 'http://localhost:5173';
 
-interface ExtractResponse {
+interface PageResponse {
   ok: boolean;
-  result?: ExtractionResult;
+  message?: string;
   error?: string;
-}
-
-interface InsertResponse {
-  ok: boolean;
-  error?: string;
+  complete?: boolean;
 }
 
 export function Popup() {
@@ -56,6 +51,8 @@ export function Popup() {
   const [geminiKey, setGeminiKey] = useState('');
   const [showKeyInput, setShowKeyInput] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [hiddenCount, setHiddenCount] = useState(0);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [status, setStatus] = useState<{
     type: 'success' | 'error' | 'info';
     message: string;
@@ -72,8 +69,7 @@ export function Popup() {
     ]);
     setActiveGmailState(gmail);
     setGeminiKey(savedKey);
-    const stored = await getStoredCapsules(gmail);
-    setCapsules(stored);
+    await refreshCapsules(gmail);
 
     if (typeof chrome === 'undefined' || !chrome.tabs?.query) return;
 
@@ -98,11 +94,16 @@ export function Popup() {
     }
   }
 
+  async function refreshCapsules(gmail: string | null) {
+    setCapsules(await getStoredCapsules(gmail));
+    setHiddenCount(await countHiddenCapsules(gmail));
+  }
+
   const handleSaveContext = async () => {
     if (!activePlatform || activeTabId === null) {
       setStatus({
         type: 'error',
-        message: 'Open a ChatGPT, Gemini, or Claude conversation to save context.',
+        message: 'Open a supported AI chat to save its context.',
       });
       return;
     }
@@ -111,41 +112,19 @@ export function Popup() {
     setStatus(null);
 
     try {
+      // The page does the work and saves it, so closing this popup does not lose the capture.
       const response = (await chrome.tabs.sendMessage(activeTabId, {
-        type: 'EXTRACT_CONVERSATION',
-      })) as ExtractResponse | undefined;
-
-      if (!response || !response.ok || !response.result) {
-        setStatus({
-          type: 'error',
-          message:
-            response?.error ??
-            'Could not capture conversation. Try refreshing the AI tab.',
-        });
-        return;
-      }
-
-      const capsule = buildCapturedCapsule(response.result);
-      if (geminiKey && chrome.runtime?.sendMessage) {
-        try {
-          const enhanced = (await chrome.runtime.sendMessage({
-            type: 'ENHANCE_WITH_GEMINI',
-            title: capsule.title,
-            messages: capsule.messages,
-          })) as { enhancedPrompt?: string | null } | undefined;
-          if (enhanced?.enhancedPrompt) {
-            capsule.continuationPrompt = enhanced.enhancedPrompt;
-          }
-        } catch {
-          // Keep rule-based prompt
-        }
-      }
-      const updated = await saveStoredCapsule(capsule);
-      setCapsules(updated);
-      setStatus({
-        type: 'success',
-        message: `Saved "${capsule.title}" (${capsule.messageCount} messages) locally.`,
-      });
+        type: 'CAPTURE_AND_SAVE',
+      })) as PageResponse | undefined;
+      await refreshCapsules(activeGmail);
+      setStatus(
+        response?.ok
+          ? { type: response.complete ? 'success' : 'info', message: response.message ?? 'Saved.' }
+          : {
+              type: 'error',
+              message: response?.error ?? 'Could not capture the chat. Refresh the AI tab and retry.',
+            },
+      );
     } catch {
       setStatus({
         type: 'error',
@@ -173,7 +152,7 @@ export function Popup() {
       const response = (await chrome.tabs.sendMessage(activeTabId, {
         type: 'INSERT_PROMPT',
         prompt: capsule.continuationPrompt,
-      })) as InsertResponse | undefined;
+      })) as PageResponse | undefined;
 
       if (!response || !response.ok) {
         setStatus({
@@ -193,11 +172,7 @@ export function Popup() {
       const updated = await saveStoredCapsule(updatedCapsule);
       setCapsules(updated);
 
-      const targetName = SUPPORTED_PLATFORMS[activePlatform].shortName;
-      setStatus({
-        type: 'success',
-        message: `Inserted into ${targetName} input box. Review and submit when ready.`,
-      });
+      setStatus({ type: 'success', message: response.message ?? 'Prompt inserted.' });
     } catch {
       setStatus({
         type: 'error',
@@ -222,7 +197,7 @@ export function Popup() {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = `${capsule.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'capsule'}.json`;
+    anchor.download = `${capsule.title.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-') || 'capsule'}.json`;
     anchor.click();
     URL.revokeObjectURL(url);
   };
@@ -265,12 +240,12 @@ export function Popup() {
               onClick={async () => {
                 await setActiveGmail(null);
                 setActiveGmailState(null);
-                setCapsules([]);
+                await refreshCapsules(null);
               }}
               className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-foreground"
             >
               <LogOut className="h-3 w-3" />
-              Sign out
+              Switch profile
             </button>
           </div>
         ) : (
@@ -285,7 +260,7 @@ export function Popup() {
               const normalized = gmailDraft.trim().toLowerCase();
               setActiveGmailState(normalized);
               setGmailDraft('');
-              setCapsules(await getStoredCapsules(normalized));
+              await refreshCapsules(normalized);
               setStatus(null);
             }}
             className="flex items-center gap-1.5"
@@ -294,14 +269,15 @@ export function Popup() {
               type="email"
               value={gmailDraft}
               onChange={(e) => setGmailDraft(e.target.value)}
-              placeholder="Sign in with @gmail.com"
+              placeholder="Your @gmail.com profile"
+              aria-label="Gmail profile"
               className="flex-1 rounded border border-border bg-background px-2 py-1 text-[11px] text-foreground outline-none focus:border-primary"
             />
             <button
               type="submit"
               className="rounded bg-primary px-2.5 py-1 text-[11px] font-medium text-white"
             >
-              Sign in
+              Use profile
             </button>
           </form>
         )}
@@ -349,7 +325,8 @@ export function Popup() {
         </button>
 
         <p className="mt-2 text-[10px] leading-relaxed text-muted">
-          Captures visible messages only when you click Save Context and stores them locally in your browser.
+          Scrolls through the whole chat when you click Save Context and stores it only in this
+          browser. You can close this popup while it runs.
         </p>
 
         <div className="mt-2.5 border-t border-border pt-2">
@@ -358,7 +335,7 @@ export function Popup() {
             onClick={() => setShowKeyInput((prev) => !prev)}
             className="text-[11px] font-medium text-primary hover:underline"
           >
-            {geminiKey ? 'Gemini AI Summary: Enabled (Edit Key)' : '+ Optional: Add Gemini API Key for AI Summary'}
+            {geminiKey ? 'Gemini AI Summary: Enabled (Edit Key)' : '+ Optional: Gemini API key (sends the chat to Google when you save)'}
           </button>
           {showKeyInput && (
             <div className="mt-1.5 flex items-center gap-1.5">
@@ -416,12 +393,18 @@ export function Popup() {
             <button
               type="button"
               onClick={async () => {
+                if (!confirmClear) {
+                  setConfirmClear(true);
+                  return;
+                }
+                setConfirmClear(false);
                 await clearStoredCapsules(activeGmail);
-                setCapsules([]);
+                await refreshCapsules(activeGmail);
               }}
-              className="text-[11px] text-muted hover:text-red-600"
+              onBlur={() => setConfirmClear(false)}
+              className={`text-[11px] hover:text-red-600 ${confirmClear ? 'font-medium text-red-600' : 'text-muted'}`}
             >
-              Clear All
+              {confirmClear ? `Delete all ${capsules.length}?` : 'Clear All'}
             </button>
           )}
         </div>
@@ -447,7 +430,7 @@ export function Popup() {
                     </p>
                     <p className="mt-0.5 flex items-center gap-1 text-[11px] text-muted">
                       <MessageSquare className="h-3 w-3" />
-                      {capsule.messageCount} msgs · {SUPPORTED_PLATFORMS[capsule.sourcePlatform].shortName}
+                      {capsule.messageCount} msgs · {SUPPORTED_PLATFORMS[capsule.sourcePlatform]?.shortName ?? capsule.sourcePlatform}
                     </p>
                   </div>
                   <div className="flex items-center gap-0.5">
@@ -494,6 +477,12 @@ export function Popup() {
               </li>
             ))}
           </ul>
+        )}
+        {hiddenCount > 0 && (
+          <p className="mt-2 text-[11px] text-muted">
+            {hiddenCount} more {hiddenCount === 1 ? 'capsule belongs' : 'capsules belong'} to another
+            profile. Enter that Gmail address above to see {hiddenCount === 1 ? 'it' : 'them'}.
+          </p>
         )}
       </section>
     </div>

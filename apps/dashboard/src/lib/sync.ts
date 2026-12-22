@@ -3,6 +3,8 @@ import type { ContextCapsule } from '@contextbridge/shared';
 export interface SyncResult {
   syncedCount: number;
   capsules: ContextCapsule[];
+  /** Capsules the server did not store, with the reason. */
+  skipped?: { id: string; reason: string }[];
 }
 
 export async function checkBackendHealth(
@@ -32,11 +34,26 @@ export async function syncCapsulesWithBackend(
   });
 
   if (!response.ok) {
-    const detail = await response.text().catch(() => '');
     throw new Error(
-      `Cloud sync failed (${response.status})${detail ? `: ${detail}` : '.'}`,
+      response.status === 401
+        ? 'Your session has expired. Sign in again to sync.'
+        : `Cloud sync failed (${response.status}).`,
     );
   }
 
   return (await response.json()) as SyncResult;
+}
+
+export async function deleteFromBackend(
+  apiUrl: string,
+  accessToken: string,
+  id: string,
+): Promise<void> {
+  const response = await fetch(
+    `${apiUrl.replace(/\/+$/, '')}/api/capsules/${encodeURIComponent(id)}`,
+    { method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+  if (!response.ok && response.status !== 404) {
+    throw new Error(`A deleted capsule could not be removed from the cloud (${response.status}).`);
+  }
 }

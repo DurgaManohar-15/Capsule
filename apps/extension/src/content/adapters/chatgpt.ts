@@ -1,187 +1,120 @@
-import { detectPlatformFromUrl, type ConversationMessage } from '@contextbridge/shared';
-import {
-  extractFormattedContent,
-  findComposerAnchorFromSelectors,
-  insertTextIntoInput,
-} from './dom-utils';
-import type { PlatformAdapter } from './types';
+import type { MessageRole } from '@contextbridge/shared';
+import { DomAdapter, type MessageNode } from './base';
+import { outermost } from './dom-utils';
 
 /**
  * Isolated DOM selectors for ChatGPT (chatgpt.com / chat.openai.com).
  * Update only this object if ChatGPT changes its page structure.
+ *
+ * ChatGPT serves several layouts at once. Since autumn 2026 the signed-in app marks each
+ * message with data-content-search-unit-key="<turn>:<n>:user|assistant" and no longer has
+ * data-message-author-role; signed-out and older pages still use the role attributes.
  */
 export const CHATGPT_SELECTORS = {
-  messageNodes: '[data-message-author-role]',
-  turnArticles: 'article[data-testid^="conversation-turn-"], [data-testid^="conversation-turn-"], article',
-  messageIdNodes: '[data-message-id]',
-  markdownBody: '.markdown, .whitespace-pre-wrap, [data-message-id]',
-  activeNavTitle: 'nav a[aria-current="page"], nav li.bg-token-sidebar-surface-secondary',
-  usageLimitContainers: '[role="alert"], .text-token-text-error, [data-testid="toast-notification"]',
-  composerInput: '#prompt-textarea, textarea[data-id="root"], [contenteditable="true"][id="prompt-textarea"]',
+  /** The visible chat. A hidden copy of the timeline exists while navigating. */
+  activeTimeline: '[data-app-action-timeline-scroll][role="region"]',
+  inactivePage: '[data-app-shell-active-page="false"]',
+  messages:
+    '[data-message-author-role], li[data-message-role], [data-content-search-unit-key$=":user"], [data-content-search-unit-key$=":assistant"]',
+  messageText:
+    '.markdown, [data-markdown-copy="contents"], [data-assistant-markdown-root], [data-markdown-text-style="assistant-message"], [data-markdown-text-tone="user-message"], [data-user-message-bubble], .whitespace-pre-wrap',
+  turns: '[data-testid^="conversation-turn-"]',
+  turnHeading: 'h4, h5, h6, .sr-only',
+  bareText: 'main .whitespace-pre-wrap, main .markdown',
+  loadingHistory: /loading older messages/i,
 } as const;
 
-const USAGE_LIMIT_PATTERNS = [
-  /reached (?:your|the) (?:usage |message )?limit/i,
-  /usage cap/i,
-  /too many requests/i,
-  /you['’]ve reached the current usage cap/i,
-  /limit for gpt/i,
-  /try again later/i,
-];
+const readRole = (value: string | null | undefined): MessageRole | null =>
+  value === 'user' || value === 'assistant' || value === 'system' ? value : null;
 
-export class ChatGPTAdapter implements PlatformAdapter {
+export class ChatGPTAdapter extends DomAdapter {
   readonly platform = 'chatgpt' as const;
-
-  matchesUrl(url: string): boolean {
-    return detectPlatformFromUrl(url) === 'chatgpt';
-  }
-
-  getConversationTitle(): string {
-    const navEl = document.querySelector(CHATGPT_SELECTORS.activeNavTitle);
-    const navText = navEl?.textContent?.trim();
-    if (navText) return navText;
-
-    const docTitle = document.title
-      .replace(/\s*[|\-–]\s*ChatGPT\s*$/i, '')
-      .trim();
-    return docTitle || 'ChatGPT Conversation';
-  }
-
-  extractMessages(): ConversationMessage[] {
-    const roleNodes = Array.from(document.querySelectorAll(CHATGPT_SELECTORS.messageNodes));
-    const messages: ConversationMessage[] = [];
-
-    if (roleNodes.length > 0) {
-      roleNodes.forEach((node) => {
-        const rawRole = node.getAttribute('data-message-author-role');
-        if (rawRole !== 'user' && rawRole !== 'assistant' && rawRole !== 'system') {
-          return;
-        }
-
-        const contentRoot = node.querySelector(CHATGPT_SELECTORS.markdownBody) ?? node;
-        const { content, codeSnippets } = extractFormattedContent(contentRoot);
-
-        if (!content) return;
-
-        messages.push({
-          id: node.getAttribute('data-message-id') ?? `chatgpt-msg-${messages.length + 1}`,
-          role: rawRole,
-          content,
-          sequenceNumber: messages.length + 1,
-          codeSnippets: codeSnippets.length > 0 ? codeSnippets : undefined,
-        });
-      });
-
-      if (messages.length > 0) return messages;
-    }
-
-    // Fallback for newer ChatGPT DOM structures using <article data-testid="conversation-turn-...">
-    const turnNodes = Array.from(document.querySelectorAll(CHATGPT_SELECTORS.turnArticles));
-    turnNodes.forEach((turn, idx) => {
-      const turnAttr = turn.getAttribute('data-turn');
-      const headingText = turn.querySelector('h5, h6, .sr-only')?.textContent?.toLowerCase() ?? '';
-      const hasUserBubble = Boolean(turn.querySelector('.user-message-bubble-color'));
-
-      const role: 'user' | 'assistant' =
-        turnAttr === 'user' || headingText.includes('you said') || hasUserBubble
-          ? 'user'
-          : turnAttr === 'assistant' || headingText.includes('chatgpt said')
-            ? 'assistant'
-            : idx % 2 === 0
-              ? 'user'
-              : 'assistant';
-
-      const contentRoot = turn.querySelector(CHATGPT_SELECTORS.markdownBody) ?? turn;
-      const { content, codeSnippets } = extractFormattedContent(contentRoot);
-      const cleaned = content.replace(/^(?:You said:|ChatGPT said:)\s*/i, '').trim();
-      if (!cleaned) return;
-
-      messages.push({
-        id: turn.getAttribute('data-testid') ?? `chatgpt-turn-${messages.length + 1}`,
-        role,
-        content: cleaned,
-        sequenceNumber: messages.length + 1,
-        codeSnippets: codeSnippets.length > 0 ? codeSnippets : undefined,
-      });
-    });
-
-    if (messages.length > 0) return messages;
-
-    // Tier 3: Strict [data-message-id] nodes only (avoids grabbing UI chrome)
-    const messageIdNodes = Array.from(
-      document.querySelectorAll(CHATGPT_SELECTORS.messageIdNodes),
-    );
-    const seen = new Set<string>();
-    messageIdNodes.forEach((node, idx) => {
-      if (node.closest('form, nav, header, footer')) return;
-      const contentRoot = node.querySelector('.markdown, .whitespace-pre-wrap') ?? node;
-      const { content, codeSnippets } = extractFormattedContent(contentRoot);
-      if (!content || seen.has(content)) return;
-      seen.add(content);
-
-      const rawRole = node.getAttribute('data-message-author-role');
-      const isUser =
-        rawRole === 'user' ||
-        Boolean(node.querySelector('.whitespace-pre-wrap')) ||
-        Boolean(node.closest('.user-message-bubble-color'));
-
-      messages.push({
-        id: node.getAttribute('data-message-id') ?? `chatgpt-block-${messages.length + 1}`,
-        role: isUser ? 'user' : idx % 2 === 0 ? 'user' : 'assistant',
-        content,
-        sequenceNumber: messages.length + 1,
-        codeSnippets: codeSnippets.length > 0 ? codeSnippets : undefined,
-      });
-    });
-
-    if (messages.length > 0) return messages;
-
-    // Tier 4: Clean ChatGPT message body selectors inside <main> (.whitespace-pre-wrap = user, .markdown = assistant)
-    const bodyNodes = Array.from(
-      document.querySelectorAll('main .whitespace-pre-wrap, main .markdown'),
-    );
-    bodyNodes.forEach((node) => {
-      if (node.closest('form, nav, header, footer, aside')) return;
-      // Skip nested .markdown inside another .markdown or .whitespace-pre-wrap
-      if (node.parentElement?.closest('.markdown, .whitespace-pre-wrap')) return;
-
-      const { content, codeSnippets } = extractFormattedContent(node);
-      if (!content || seen.has(content)) return;
-      seen.add(content);
-
-      const isUser = node.classList.contains('whitespace-pre-wrap');
-      messages.push({
-        id: `chatgpt-body-${messages.length + 1}`,
-        role: isUser ? 'user' : 'assistant',
-        content,
-        sequenceNumber: messages.length + 1,
-        codeSnippets: codeSnippets.length > 0 ? codeSnippets : undefined,
-      });
-    });
-
-    return messages;
-  }
-
-  detectUsageLimit(): boolean {
-    const candidates = document.querySelectorAll(CHATGPT_SELECTORS.usageLimitContainers);
-    for (const el of Array.from(candidates)) {
-      const text = el.textContent?.trim() ?? '';
-      if (USAGE_LIMIT_PATTERNS.some((pattern) => pattern.test(text))) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  insertPrompt(prompt: string): boolean {
-    const inputEl = document.querySelector(CHATGPT_SELECTORS.composerInput);
-    return insertTextIntoInput(inputEl, prompt);
-  }
-
-  getComposerAnchor() {
-    return findComposerAnchorFromSelectors(CHATGPT_SELECTORS.composerInput, [
+  protected readonly titleSuffix = /\s*[|\-–]\s*ChatGPT\s*$/i;
+  protected readonly fallbackTitle = 'ChatGPT Conversation';
+  protected readonly selectors = {
+    composer: [
+      '#prompt-textarea',
+      'form [contenteditable="true"].ProseMirror',
+      '[contenteditable="true"].ProseMirror',
+      'textarea[data-id="root"]',
+      'form textarea',
+    ],
+    composerActions: [
       'form [data-testid="composer-trailing-actions"]',
       'form [data-testid="composer-speech-button"]',
-    ]);
+    ],
+    title: 'nav a[aria-current="page"], nav li.bg-token-sidebar-surface-secondary',
+    usageLimit: '[role="alert"], .text-token-text-error, [data-testid="toast-notification"]',
+  } as const;
+  protected readonly usageLimitPatterns = [
+    /reached (?:your|the) (?:current )?(?:usage |message |plan )?(?:limit|cap)/i,
+    /usage cap/i,
+    /too many requests/i,
+    /limit for gpt/i,
+  ];
+
+  protected findMessageNodes(): MessageNode[] {
+    const scope = document.querySelector(CHATGPT_SELECTORS.activeTimeline) ?? document;
+    this.rolesReliable = true;
+
+    const marked = this.query(CHATGPT_SELECTORS.messages, scope).flatMap((element) => {
+      if (element.closest(CHATGPT_SELECTORS.inactivePage)) return [];
+      const unitKey = element.getAttribute('data-content-search-unit-key');
+      const role = readRole(
+        element.getAttribute('data-message-author-role') ??
+          element.getAttribute('data-message-role') ??
+          unitKey?.split(':').pop(),
+      );
+      if (!role) return [];
+      return [{ element, role, content: this.textOf(element), stableId: this.idOf(element, unitKey) }];
+    });
+    if (marked.length > 0) return marked;
+
+    const turns = this.query(CHATGPT_SELECTORS.turns, scope);
+    if (turns.length > 0) {
+      return turns.map((element, index) => ({
+        element,
+        role: this.turnRole(element, index),
+        content: this.textOf(element),
+        stableId: element.getAttribute('data-testid'),
+      }));
+    }
+
+    return this.query(CHATGPT_SELECTORS.bareText).map((element) => ({
+      element,
+      role: element.classList.contains('markdown') ? 'assistant' : 'user',
+    }));
+  }
+
+  private textOf(element: Element): Element[] {
+    return element.matches(CHATGPT_SELECTORS.messageText)
+      ? [element]
+      : outermost(element.querySelectorAll(CHATGPT_SELECTORS.messageText));
+  }
+
+  private idOf(element: Element, unitKey: string | null): string | null {
+    const id = element.getAttribute('data-message-id');
+    if (id) return id;
+    // "fallback-turn-0" is relative to the loaded window while the page is still loading.
+    return unitKey && !unitKey.startsWith('fallback-') ? unitKey : null;
+  }
+
+  private turnRole(turn: Element, index: number): MessageRole {
+    const role = readRole(turn.getAttribute('data-turn'));
+    if (role) return role;
+    const heading =
+      turn.querySelector(CHATGPT_SELECTORS.turnHeading)?.textContent?.toLowerCase() ?? '';
+    if (heading.includes('you said')) return 'user';
+    if (heading.includes('chatgpt said')) return 'assistant';
+    if (turn.querySelector('.user-message-bubble-color, [data-user-message-bubble]')) return 'user';
+    if (turn.querySelector('.markdown')) return 'assistant';
+    this.rolesReliable = false;
+    return index % 2 === 0 ? 'user' : 'assistant';
+  }
+
+  isLoadingHistory(): boolean {
+    const scope = document.querySelector(CHATGPT_SELECTORS.activeTimeline);
+    const first = scope?.firstElementChild?.textContent?.slice(0, 300) ?? '';
+    return CHATGPT_SELECTORS.loadingHistory.test(first);
   }
 }

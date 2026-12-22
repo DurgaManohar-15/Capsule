@@ -39,15 +39,29 @@ export function TopNav() {
         return;
       }
 
-      await upsertCapsule(result.capsule);
+      const existing = useCapsuleStore.getState().capsules.find((c) => c.id === result.capsule?.id);
+      if (existing && Date.parse(existing.updatedAt) > Date.parse(result.capsule.updatedAt)) {
+        setImportFeedback({
+          type: 'error',
+          message: `"${existing.title}" is already here with newer changes. Nothing was replaced.`,
+        });
+        return;
+      }
+      // An import is a deliberate action, so it also restores a capsule deleted earlier.
+      await upsertCapsule(
+        existing ? result.capsule : { ...result.capsule, updatedAt: new Date().toISOString() },
+      );
       setImportFeedback({
         type: 'success',
         message: `Imported "${result.capsule.title}".`,
       });
-    } catch {
+    } catch (err) {
       setImportFeedback({
         type: 'error',
-        message: 'Could not parse JSON file. Please check the file format.',
+        message:
+          err instanceof SyntaxError
+            ? 'This file is not valid JSON.'
+            : 'The capsule could not be saved in this browser.',
       });
     }
   };
@@ -59,7 +73,7 @@ export function TopNav() {
         <Input
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search capsules by title, platform, or objective..."
+          placeholder="Search titles, summaries, code and messages..."
           className="pl-9"
           aria-label="Search capsules"
         />

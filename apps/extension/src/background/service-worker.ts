@@ -2,8 +2,10 @@ import { detectPlatformFromUrl, type ConversationMessage } from '@contextbridge/
 import { generateGeminiContinuationPrompt } from '../capture/gemini-enhancer';
 import { getGeminiApiKey } from '../storage/chrome-storage';
 
-chrome.runtime.onInstalled.addListener(() => {
-  // Initialize local storage defaults if needed
+// Session storage is closed to content scripts by default. The in-page widget needs it to
+// know which profile a capsule belongs to.
+void chrome.storage.session?.setAccessLevel?.({
+  accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS',
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {

@@ -1,5 +1,6 @@
 -- ContextBridge PostgreSQL / Supabase Schema (Phase 6)
 -- Requires pgcrypto / uuid-ossp enabled in Supabase
+-- Run this first, then every file in migrations/ in order.
 
 create table if not exists public.users (
   id uuid primary key references auth.users(id) on delete cascade,

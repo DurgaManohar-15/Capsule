@@ -103,4 +103,29 @@ describe('generateGeminiContinuationPrompt', () => {
     expect(sentPrompt).toContain('Deloitte US-India Offices');
     expect(sentPrompt).toContain('NO HALLUCINATIONS OR CROSS-TOPIC MIXING');
   });
+
+  const reply = (finishReason: string) => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      candidates: [{ finishReason, content: { parts: [{ text: 'I am continuing my project from here.' }] } }],
+    }),
+  });
+  const one = [{ id: '1', role: 'user' as const, content: 'Hello', sequenceNumber: 1 }];
+
+  it('keeps the key out of the URL and falls back to another model on 404', async () => {
+    const mockFetch = vi.fn().mockResolvedValueOnce({ ok: false, status: 404 }).mockResolvedValueOnce(reply('STOP'));
+    vi.stubGlobal('fetch', mockFetch);
+    expect(await generateGeminiContinuationPrompt('secret-key', 'T', one)).toContain('continuing');
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    for (const [url, init] of mockFetch.mock.calls) {
+      expect(url).not.toContain('secret-key');
+      expect(init.headers['x-goog-api-key']).toBe('secret-key');
+    }
+  });
+
+  it('rejects an answer that was cut off', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply('MAX_TOKENS')));
+    expect(await generateGeminiContinuationPrompt('k', 'T', one)).toBeNull();
+  });
 });

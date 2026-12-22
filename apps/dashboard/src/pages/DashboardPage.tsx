@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { AIPlatform } from '@contextbridge/shared';
 import { Button } from '@/components/ui/button';
@@ -6,6 +6,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { CapsuleCard } from '@/components/capsules/CapsuleCard';
 import { CapsuleDetailView } from '@/components/capsules/CapsuleDetailView';
 import { EmptyState } from '@/components/capsules/EmptyState';
+import { matchesSearch } from '@/lib/search';
 import { useCapsuleStore } from '@/store/useCapsuleStore';
 
 const PLATFORM_FILTERS: { id: AIPlatform | 'all'; label: string }[] = [
@@ -26,11 +27,13 @@ export function DashboardPage() {
   const error = useCapsuleStore((s) => s.error);
   const activeNav = useCapsuleStore((s) => s.activeNav);
   const searchQuery = useCapsuleStore((s) => s.searchQuery);
+  const deferredQuery = useDeferredValue(searchQuery);
   const platformFilter = useCapsuleStore((s) => s.platformFilter);
   const setPlatformFilter = useCapsuleStore((s) => s.setPlatformFilter);
   const selectedCapsuleId = useCapsuleStore((s) => s.selectedCapsuleId);
   const selectCapsule = useCapsuleStore((s) => s.selectCapsule);
   const upsertCapsule = useCapsuleStore((s) => s.upsertCapsule);
+  const markUsed = useCapsuleStore((s) => s.markUsed);
   const toggleFavorite = useCapsuleStore((s) => s.toggleFavorite);
   const renameCapsule = useCapsuleStore((s) => s.renameCapsule);
   const deleteCapsule = useCapsuleStore((s) => s.deleteCapsule);
@@ -43,7 +46,7 @@ export function DashboardPage() {
   );
 
   const filteredCapsules = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
+    const query = deferredQuery.trim();
 
     return capsules
       .filter((capsule) => {
@@ -52,13 +55,7 @@ export function DashboardPage() {
         if (platformFilter !== 'all' && capsule.sourcePlatform !== platformFilter) {
           return false;
         }
-        if (!query) return true;
-        return (
-          capsule.title.toLowerCase().includes(query) ||
-          capsule.originalConversationTitle.toLowerCase().includes(query) ||
-          capsule.sourcePlatform.toLowerCase().includes(query) ||
-          capsule.summary.originalObjective.toLowerCase().includes(query)
-        );
+        return matchesSearch(capsule, query);
       })
       .sort((a, b) => {
         if (activeNav === 'recent') {
@@ -69,9 +66,12 @@ export function DashboardPage() {
         }
         return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
       });
-  }, [capsules, activeNav, searchQuery, platformFilter]);
+  }, [capsules, activeNav, deferredQuery, platformFilter]);
 
-  const recentlySaved = useMemo(() => capsules.slice(0, 3), [capsules]);
+  const savedThisWeek = useMemo(() => {
+    const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    return capsules.filter((c) => Date.parse(c.createdAt) >= weekAgo).length;
+  }, [capsules]);
   const favoriteCount = useMemo(
     () => capsules.filter((c) => c.isFavorite).length,
     [capsules],
@@ -93,9 +93,11 @@ export function DashboardPage() {
   if (selectedCapsule) {
     return (
       <CapsuleDetailView
+        key={selectedCapsule.id}
         capsule={selectedCapsule}
         onBack={() => selectCapsule(null)}
         onSave={upsertCapsule}
+        onUsed={markUsed}
       />
     );
   }
@@ -123,9 +125,9 @@ export function DashboardPage() {
           </Card>
           <Card>
             <CardContent className="p-4">
-              <p className="text-xs font-medium text-muted-foreground">Recently Saved</p>
+              <p className="text-xs font-medium text-muted-foreground">Saved This Week</p>
               <p className="mt-1 text-2xl font-semibold text-foreground">
-                {recentlySaved.length}
+                {savedThisWeek}
               </p>
             </CardContent>
           </Card>
@@ -181,7 +183,7 @@ export function DashboardPage() {
                     setConfirmClearAll(false);
                   }}
                 >
-                  Confirm Clear All
+                  {`Delete all ${capsules.length} everywhere`}
                 </Button>
               </div>
             ) : (
@@ -229,6 +231,7 @@ export function DashboardPage() {
               key={capsule.id}
               capsule={capsule}
               onSelect={selectCapsule}
+              onUsed={markUsed}
               onToggleFavorite={toggleFavorite}
               onRename={renameCapsule}
               onDelete={deleteCapsule}

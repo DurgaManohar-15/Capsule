@@ -4,7 +4,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
-import { syncCapsulesWithBackend } from '@/lib/sync';
+import { validateCapsuleImport, type ContextCapsule } from '@contextbridge/shared';
+import { deleteFromBackend, syncCapsulesWithBackend } from '@/lib/sync';
 import { useCapsuleStore } from '@/store/useCapsuleStore';
 
 export function SettingsPage() {
@@ -12,12 +13,11 @@ export function SettingsPage() {
   const toggleTheme = useCapsuleStore((s) => s.toggleTheme);
   const capsules = useCapsuleStore((s) => s.capsules);
   const supabaseAccessToken = useCapsuleStore((s) => s.supabaseAccessToken);
-  const upsertCapsule = useCapsuleStore((s) => s.upsertCapsule);
+  const mergeCapsules = useCapsuleStore((s) => s.mergeCapsules);
   const clearLocalData = useCapsuleStore((s) => s.clearLocalData);
   const [confirmClear, setConfirmClear] = useState(false);
 
   const [apiUrl, setApiUrl] = useState('http://localhost:8000');
-  const [accessToken, setAccessToken] = useState(supabaseAccessToken ?? '');
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<{
     type: 'success' | 'error';
@@ -30,28 +30,31 @@ export function SettingsPage() {
   };
 
   const handleSync = async () => {
-    if (!accessToken.trim()) {
-      setSyncMessage({
-        type: 'error',
-        text: 'Enter a Supabase JWT access token to sync.',
-      });
+    if (!supabaseAccessToken) {
+      setSyncMessage({ type: 'error', text: 'Sign in with Google to sync.' });
       return;
     }
 
     setIsSyncing(true);
     setSyncMessage(null);
     try {
-      const result = await syncCapsulesWithBackend(
-        apiUrl.trim(),
-        accessToken.trim(),
-        capsules,
-      );
-      for (const remoteCapsule of result.capsules) {
-        await upsertCapsule(remoteCapsule);
-      }
+      const url = apiUrl.trim();
+      const result = await syncCapsulesWithBackend(url, supabaseAccessToken, capsules);
+      const remote = result.capsules
+        // A copy with missing messages must never replace a full one.
+        .filter((c) => c.messages.length >= c.messageCount)
+        .map((c) => validateCapsuleImport(c).capsule)
+        .filter((c): c is ContextCapsule => Boolean(c));
+      const plan = await mergeCapsules(remote);
+      for (const id of plan.deleteRemote) await deleteFromBackend(url, supabaseAccessToken, id);
+
+      const skipped = result.skipped ?? [];
+      const inCloud = result.capsules.length - plan.deleteRemote.length;
       setSyncMessage({
-        type: 'success',
-        text: `Synced ${result.syncedCount} local capsules. Total in cloud: ${result.capsules.length}.`,
+        type: skipped.length > 0 ? 'error' : 'success',
+        text:
+          `Synced. ${inCloud} ${inCloud === 1 ? 'capsule is' : 'capsules are'} in the cloud, ${plan.save.length} updated on this computer.` +
+          (skipped.length > 0 ? ` ${skipped.length} not uploaded: ${skipped[0].reason}` : ''),
       });
     } catch (err) {
       setSyncMessage({
@@ -118,17 +121,6 @@ export function SettingsPage() {
               placeholder="http://localhost:8000"
             />
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">
-              Supabase Access Token (JWT)
-            </label>
-            <Input
-              type="password"
-              value={accessToken}
-              onChange={(e) => setAccessToken(e.target.value)}
-              placeholder="Paste your Supabase session access token"
-            />
-          </div>
           {syncMessage && (
             <p
               className={
@@ -172,7 +164,8 @@ export function SettingsPage() {
             <div>
               <p className="text-sm font-medium text-foreground">Clear Local Capsules</p>
               <p className="text-xs text-muted-foreground">
-                Permanently remove all capsules stored in this browser&apos;s IndexedDB.
+                Permanently delete all your capsules from this browser and the extension. Cloud copies are
+                deleted at the next sync.
               </p>
             </div>
             {confirmClear ? (

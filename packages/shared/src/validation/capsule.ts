@@ -1,8 +1,12 @@
 import {
   CAPSULE_SCHEMA_VERSION,
+  type CaptureIntegrityReport,
   type ContextCapsule,
   type ContextSummary,
+  type ConversationCategory,
+  type ConversationTopic,
 } from '../types/capsule.js';
+import type { CodeSnippet } from '../types/message.js';
 import type { AIPlatform } from '../types/platform.js';
 
 const VALID_PLATFORMS: readonly AIPlatform[] = [
@@ -48,6 +52,104 @@ export function createEmptySummary(): ContextSummary {
   };
 }
 
+const MAX_MESSAGES = 50_000;
+const MAX_LIST_ITEMS = 500;
+const CATEGORIES: readonly ConversationCategory[] = [
+  'debugging',
+  'software-project',
+  'technical-learning',
+  'research',
+  'interview-prep',
+  'content-creation',
+  'business',
+  'general',
+];
+
+const asText = (value: unknown): string => (typeof value === 'string' ? value : '');
+const asCount = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+const asTextList = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === 'string').slice(0, MAX_LIST_ITEMS)
+    : [];
+const asDate = (value: unknown): string | undefined =>
+  typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : undefined;
+
+function asCodeList(value: unknown): CodeSnippet[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, MAX_LIST_ITEMS).flatMap((raw) => {
+    const item = asRecord(raw);
+    if (typeof item.code !== 'string') return [];
+    return [
+      {
+        language: asText(item.language) || 'text',
+        code: item.code,
+        ...(typeof item.explanation === 'string' ? { explanation: item.explanation } : {}),
+      },
+    ];
+  });
+}
+
+/** Copies only known fields with the right types, so a malformed file cannot break the UI. */
+export function sanitizeSummary(input: unknown): ContextSummary {
+  const raw = asRecord(input);
+  const summary: ContextSummary = {
+    originalObjective: asText(raw.originalObjective),
+    projectBackground: asText(raw.projectBackground),
+    importantRequirements: asTextList(raw.importantRequirements),
+    technicalStack: asTextList(raw.technicalStack),
+    completedWork: asTextList(raw.completedWork),
+    importantDecisions: asTextList(raw.importantDecisions),
+    currentProgress: asText(raw.currentProgress),
+    pendingTasks: asTextList(raw.pendingTasks),
+    errorsAndProblems: asTextList(raw.errorsAndProblems),
+    importantCode: asCodeList(raw.importantCode),
+    userPreferences: asTextList(raw.userPreferences),
+    nextAction: asText(raw.nextAction),
+  };
+  if (CATEGORIES.includes(raw.category as ConversationCategory)) {
+    summary.category = raw.category as ConversationCategory;
+  }
+  if (Array.isArray(raw.topics)) {
+    summary.topics = raw.topics.slice(0, MAX_LIST_ITEMS).flatMap((t): ConversationTopic[] => {
+      const topic = asRecord(t);
+      if (typeof topic.label !== 'string') return [];
+      const status = topic.status;
+      return [
+        {
+          label: topic.label,
+          status: status === 'active' || status === 'completed' ? status : 'unresolved',
+          startMessage: asCount(topic.startMessage),
+          endMessage: asCount(topic.endMessage),
+        },
+      ];
+    });
+  }
+  if (Array.isArray(raw.openQuestions)) summary.openQuestions = asTextList(raw.openQuestions);
+  return summary;
+}
+
+function sanitizeCapture(input: unknown): CaptureIntegrityReport | undefined {
+  const raw = asRecord(input);
+  if (raw.status !== 'complete' && raw.status !== 'incomplete' && raw.status !== 'unverified') {
+    return undefined;
+  }
+  return {
+    status: raw.status,
+    totalMessages: asCount(raw.totalMessages),
+    userMessages: asCount(raw.userMessages),
+    assistantMessages: asCount(raw.assistantMessages),
+    unsupportedContentCount: asCount(raw.unsupportedContentCount),
+    capturedAt: asDate(raw.capturedAt) ?? '',
+    lastMessagePreview: asText(raw.lastMessagePreview),
+    warnings: asTextList(raw.warnings),
+  };
+}
+
 export function validateCapsuleImport(input: unknown): ValidationResult {
   const errors: string[] = [];
 
@@ -71,6 +173,8 @@ export function validateCapsuleImport(input: unknown): ValidationResult {
   }
   if (!Array.isArray(obj.messages) || obj.messages.length === 0) {
     errors.push('Capsule must contain a non-empty "messages" array.');
+  } else if (obj.messages.length > MAX_MESSAGES) {
+    errors.push(`Capsule has too many messages (limit ${MAX_MESSAGES}).`);
   } else {
     obj.messages.forEach((msg, index) => {
       if (!msg || typeof msg !== 'object') {
@@ -95,20 +199,31 @@ export function validateCapsuleImport(input: unknown): ValidationResult {
     errors.push('Missing or invalid "continuationPrompt" string.');
   }
 
+  if (typeof obj.schemaVersion === 'number' && obj.schemaVersion > CAPSULE_SCHEMA_VERSION) {
+    errors.push('This capsule was made by a newer version of ContextBridge. Update to import it.');
+  }
+
   if (errors.length > 0) {
     return { valid: false, errors };
   }
 
   const now = new Date().toISOString();
-  const rawSummary = obj.summary as Partial<ContextSummary>;
-  const messages = (obj.messages as ContextCapsule['messages']).map((m, idx) => ({
-    id: typeof m.id === 'string' && m.id ? m.id : `msg-${idx + 1}`,
-    role: m.role,
-    content: m.content,
-    sequenceNumber: typeof m.sequenceNumber === 'number' ? m.sequenceNumber : idx + 1,
-    codeSnippets: Array.isArray(m.codeSnippets) ? m.codeSnippets : undefined,
-    timestamp: typeof m.timestamp === 'string' ? m.timestamp : undefined,
-  }));
+  const usedIds = new Set<string>();
+  const messages = (obj.messages as Record<string, unknown>[]).map((m, idx) => {
+    let id = asText(m.id) || `msg-${idx + 1}`;
+    if (usedIds.has(id)) id = `${id}#${idx + 1}`;
+    usedIds.add(id);
+    const codeSnippets = asCodeList(m.codeSnippets);
+    return {
+      id,
+      role: m.role as ContextCapsule['messages'][number]['role'],
+      content: m.content as string,
+      sequenceNumber: asCount(m.sequenceNumber) || idx + 1,
+      codeSnippets: codeSnippets.length > 0 ? codeSnippets : undefined,
+      timestamp: asDate(m.timestamp),
+    };
+  });
+  const capture = sanitizeCapture(obj.capture);
 
   const normalized: ContextCapsule = {
     id: (obj.id as string).trim(),
@@ -122,9 +237,9 @@ export function validateCapsuleImport(input: unknown): ValidationResult {
       typeof obj.originalConversationTitle === 'string' && obj.originalConversationTitle
         ? obj.originalConversationTitle
         : (obj.title as string).trim(),
-    createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : now,
-    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : now,
-    lastUsedAt: typeof obj.lastUsedAt === 'string' ? obj.lastUsedAt : undefined,
+    createdAt: asDate(obj.createdAt) ?? now,
+    updatedAt: asDate(obj.updatedAt) ?? now,
+    lastUsedAt: asDate(obj.lastUsedAt),
     isFavorite: Boolean(obj.isFavorite),
     status:
       obj.status === 'active' || obj.status === 'paused' || obj.status === 'completed'
@@ -132,13 +247,11 @@ export function validateCapsuleImport(input: unknown): ValidationResult {
         : 'active',
     messageCount: messages.length,
     messages,
-    summary: {
-      ...createEmptySummary(),
-      ...rawSummary,
-    },
+    summary: sanitizeSummary(obj.summary),
     continuationPrompt: obj.continuationPrompt as string,
     schemaVersion:
       typeof obj.schemaVersion === 'number' ? obj.schemaVersion : CAPSULE_SCHEMA_VERSION,
+    ...(capture ? { capture } : {}),
   };
 
   return { valid: true, errors: [], capsule: normalized };

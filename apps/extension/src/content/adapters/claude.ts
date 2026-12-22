@@ -1,92 +1,61 @@
-import { detectPlatformFromUrl, type ConversationMessage } from '@contextbridge/shared';
-import {
-  extractFormattedContent,
-  findComposerAnchorFromSelectors,
-  insertTextIntoInput,
-} from './dom-utils';
-import type { PlatformAdapter } from './types';
+import { DomAdapter, type MessageNode } from './base';
+import { outermost } from './dom-utils';
 
 /**
  * Isolated DOM selectors for Claude (claude.ai).
  * Update only this object if Claude changes its page structure.
+ *
+ * October 2026 redesign: replies are [data-testid="assistant-message"]; the older
+ * .font-claude-* classes are kept as a fallback.
  */
 export const CLAUDE_SELECTORS = {
-  conversationTurns:
-    '[data-testid="user-message"], [data-testid="assistant-message"], .font-user-message, .font-claude-message',
-  activeTitle: '[data-testid="chat-title-button"], button[data-testid="chat-menu-trigger"]',
-  usageLimitContainers: '[role="alert"], [data-testid="rate-limit-banner"], .text-danger-100',
-  composerInput:
-    'div.ProseMirror[contenteditable="true"], [contenteditable="true"][data-testid="chat-input"], textarea',
+  user: '[data-testid="user-message"], .font-user-message',
+  assistant:
+    '[data-testid="assistant-message"], [data-cds="AssistantMessage"], .font-claude-response, .font-claude-message',
+  answerText: '.standard-markdown, .progressive-markdown',
+  /** Collapsed thinking / tool status rows. They are not part of the answer. */
+  collapsed: '[data-closed]',
+  turnKey: '[data-turn-key]',
 } as const;
 
-const CLAUDE_USAGE_LIMIT_PATTERNS = [
-  /message limit/i,
-  /usage limit/i,
-  /limit reached/i,
-  /try again/i,
-  /upgrade to pro/i,
-];
-
-export class ClaudeAdapter implements PlatformAdapter {
+export class ClaudeAdapter extends DomAdapter {
   readonly platform = 'claude' as const;
+  protected readonly titleSuffix = /\s*[|\-–]\s*Claude\s*$/i;
+  protected readonly fallbackTitle = 'Claude Conversation';
+  protected readonly selectors = {
+    composer: [
+      '[contenteditable="true"][data-testid="chat-input"]',
+      'div.ProseMirror[contenteditable="true"]',
+      'div[role="textbox"][contenteditable="true"]',
+      'textarea',
+    ],
+    title: '[data-testid="chat-title-button"], button[data-testid="chat-menu-trigger"]',
+    usageLimit: '[role="alert"], [data-testid="rate-limit-banner"], .text-danger-100',
+    generating: '[data-is-streaming="true"]',
+  } as const;
+  protected readonly usageLimitPatterns = [
+    /message limit/i,
+    /usage limit/i,
+    /limit reached/i,
+    /reached your .{0,20}limit/i,
+  ];
 
-  matchesUrl(url: string): boolean {
-    return detectPlatformFromUrl(url) === 'claude';
-  }
-
-  getConversationTitle(): string {
-    const titleEl = document.querySelector(CLAUDE_SELECTORS.activeTitle);
-    const titleText = titleEl?.textContent?.trim();
-    if (titleText) return titleText;
-
-    const docTitle = document.title
-      .replace(/\s*[|\-–]\s*Claude\s*$/i, '')
-      .trim();
-    return docTitle || 'Claude Conversation';
-  }
-
-  extractMessages(): ConversationMessage[] {
-    const nodes = Array.from(document.querySelectorAll(CLAUDE_SELECTORS.conversationTurns));
-    const messages: ConversationMessage[] = [];
-
-    nodes.forEach((node) => {
-      const isUser =
-        node.getAttribute('data-testid') === 'user-message' ||
-        node.classList.contains('font-user-message');
-      const role = isUser ? 'user' : 'assistant';
-
-      const { content, codeSnippets } = extractFormattedContent(node);
-      if (!content) return;
-
-      messages.push({
-        id: `claude-msg-${messages.length + 1}`,
+  protected findMessageNodes(): MessageNode[] {
+    return this.query(`${CLAUDE_SELECTORS.user}, ${CLAUDE_SELECTORS.assistant}`).map((element) => {
+      const role = element.matches(CLAUDE_SELECTORS.user) ? 'user' : 'assistant';
+      const turnKey = element.closest(CLAUDE_SELECTORS.turnKey)?.getAttribute('data-turn-key');
+      const answer =
+        role === 'assistant'
+          ? outermost(element.querySelectorAll(CLAUDE_SELECTORS.answerText)).filter(
+              (part) => !part.closest(CLAUDE_SELECTORS.collapsed),
+            )
+          : [];
+      return {
+        element,
         role,
-        content,
-        sequenceNumber: messages.length + 1,
-        codeSnippets: codeSnippets.length > 0 ? codeSnippets : undefined,
-      });
+        content: answer,
+        stableId: turnKey ? `${turnKey}:${role}` : null,
+      };
     });
-
-    return messages;
-  }
-
-  detectUsageLimit(): boolean {
-    const candidates = document.querySelectorAll(CLAUDE_SELECTORS.usageLimitContainers);
-    for (const el of Array.from(candidates)) {
-      const text = el.textContent?.trim() ?? '';
-      if (CLAUDE_USAGE_LIMIT_PATTERNS.some((pattern) => pattern.test(text))) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  insertPrompt(prompt: string): boolean {
-    const inputEl = document.querySelector(CLAUDE_SELECTORS.composerInput);
-    return insertTextIntoInput(inputEl, prompt);
-  }
-
-  getComposerAnchor() {
-    return findComposerAnchorFromSelectors(CLAUDE_SELECTORS.composerInput);
   }
 }

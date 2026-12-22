@@ -1,13 +1,15 @@
 # ContextBridge — Cross-AI Conversation Continuity Platform
 
-ContextBridge lets you capture ongoing AI conversations from **ChatGPT**, **Google Gemini**, and **Claude**, package them into structured **Context Capsules**, and transfer them to another AI platform without losing your original transcript, code snippets, requirements, or stopping point.
+ContextBridge lets you capture ongoing AI conversations from **ChatGPT**, **Google Gemini**, **Claude**, **Microsoft Copilot**, **Perplexity**, **DeepSeek** and **Grok** (plus best-effort support for Poe, Mistral and HuggingChat), package them into structured **Context Capsules**, and transfer them to another AI platform without losing your original transcript, code snippets, requirements, or stopping point.
 
 ## Architecture
 
 - `packages/shared` (`@contextbridge/shared`): Core TypeScript domain contracts, JSON import/export validation, 12-section rule-based Context Capsule Engine (`generateStructuredSummary`), continuation prompt builder (`buildContinuationPrompt`), and Markdown exporter (`exportCapsuleToMarkdown`).
 - `apps/dashboard` (`@contextbridge/dashboard`): React + TypeScript + Vite + Tailwind CSS + shadcn/ui + Zustand web dashboard with local-first IndexedDB storage, search/platform filters, summary/continuation editor, preserved transcript viewer, JSON/Markdown export, and optional FastAPI + Supabase cloud sync.
-- `apps/extension` (`@contextbridge/extension`): Chrome Extension Manifest V3 with isolated platform adapters (`ChatGPTAdapter`, `GeminiAdapter`, `ClaudeAdapter`), manual **Save Context**, best-effort usage-limit detection, local IndexedDB + `chrome.storage.local` persistence, and user-controlled prompt insertion (**never auto-submits**).
+- `apps/extension` (`@contextbridge/extension`): Chrome Extension Manifest V3 with one isolated adapter per site (`src/content/adapters/`), full-chat capture with an integrity report, best-effort usage-limit detection, private `chrome.storage.local` persistence, a two-way link with the dashboard, and user-controlled prompt insertion (**never auto-submits**).
 - `backend/`: Python + FastAPI + Pydantic + Supabase REST API and PostgreSQL Row Level Security schema (`backend/supabase/schema.sql`).
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the parts work together and [docs/AUDIT_AND_ROADMAP.md](docs/AUDIT_AND_ROADMAP.md) for the audit, known limits and next phases.
 
 ## Getting Started
 
@@ -30,7 +32,7 @@ Open `http://localhost:5173` in your browser.
 4. Click **Load unpacked** and select `apps/extension/dist`.
 
 ### 4. Optional: Run the FastAPI + Supabase Backend
-1. Apply `backend/supabase/schema.sql` in your Supabase SQL editor.
+1. In the Supabase SQL editor, run `backend/supabase/schema.sql`, then `backend/supabase/migrations/0002_working_sync.sql`. If you ran `schema.sql` before, run only the migration.
 2. Copy `backend/.env.example` to `backend/.env` and set `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 3. Install Python dependencies and start Uvicorn:
    ```bash
@@ -49,8 +51,16 @@ npm run typecheck
 npm run test
 ```
 
+Run the end-to-end test (real browser, local copies of the AI pages):
+```bash
+npx playwright install chromium
+npm run build:extension
+npm run test:e2e
+```
+
 Run backend FastAPI tests:
 ```bash
 $env:PYTHONPATH="backend"
+backend/.venv/Scripts/python.exe -m pip install -r backend/requirements-dev.txt
 backend/.venv/Scripts/python.exe -m pytest backend/tests -v
 ```

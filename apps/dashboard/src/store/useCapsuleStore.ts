@@ -5,12 +5,9 @@ import {
   type AIPlatform,
   type ContextCapsule,
 } from '@contextbridge/shared';
-import {
-  clearAllCapsulesForUser,
-  deleteCapsuleById,
-  getAllCapsules,
-  saveCapsule,
-} from '@/lib/db';
+import { deleteCapsules, getAllCapsules, getTombstones, saveCapsules } from '@/lib/db';
+import { extensionBridge } from '@/lib/extension-bridge';
+import { planMerge, type MergePlan } from '@/lib/merge';
 import { getSupabaseClient } from '@/lib/supabase';
 
 export type NavSection = 'overview' | 'all' | 'favorites' | 'recent' | 'settings';
@@ -40,6 +37,9 @@ interface CapsuleState {
   toggleTheme: () => void;
 
   upsertCapsule: (capsule: ContextCapsule) => Promise<void>;
+  /** Merges copies from the extension or the cloud. The latest edit of each capsule wins. */
+  mergeCapsules: (incoming: ContextCapsule[]) => Promise<MergePlan>;
+  markUsed: (id: string) => Promise<void>;
   toggleFavorite: (id: string) => Promise<void>;
   renameCapsule: (id: string, title: string) => Promise<void>;
   deleteCapsule: (id: string) => Promise<void>;
@@ -55,7 +55,35 @@ function getInitialTheme(): ThemeMode {
 
 let authSubscriptionInitialized = false;
 
-export const useCapsuleStore = create<CapsuleState>((set, get) => ({
+export const useCapsuleStore = create<CapsuleState>((set, get) => {
+  /** Changes one capsule, stores it and passes the change on to the extension. */
+  const edit = async (id: string, change: (capsule: ContextCapsule) => Partial<ContextCapsule>) => {
+    const email = get().currentUserEmail;
+    const target = get().capsules.find((c) => c.id === id);
+    if (!email || !target) return;
+    await get().upsertCapsule({
+      ...target,
+      ...change(target),
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const remove = async (ids: string[]) => {
+    const email = get().currentUserEmail;
+    if (!email || ids.length === 0) return;
+    await deleteCapsules(ids, email);
+    extensionBridge.remove(ids);
+    const removed = new Set(ids);
+    set((state) => ({
+      capsules: state.capsules.filter((c) => !removed.has(c.id)),
+      selectedCapsuleId:
+        state.selectedCapsuleId && removed.has(state.selectedCapsuleId)
+          ? null
+          : state.selectedCapsuleId,
+    }));
+  };
+
+  return {
   currentUserEmail: null,
   supabaseAccessToken: null,
   authError: null,
@@ -110,7 +138,8 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => ({
         supabaseAccessToken: accessToken,
         authError: null,
         isAuthLoading: false,
-        isLoading: true,
+        // A token refresh for the same account must not blank the screen.
+        isLoading: get().currentUserEmail !== normalized || get().capsules.length === 0,
         error: null,
       });
 
@@ -190,6 +219,7 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => ({
     if (supabase) {
       await supabase.auth.signOut();
     }
+    extensionBridge.signedOut();
     set({
       currentUserEmail: null,
       supabaseAccessToken: null,
@@ -216,59 +246,31 @@ export const useCapsuleStore = create<CapsuleState>((set, get) => ({
   upsertCapsule: async (capsule) => {
     const email = get().currentUserEmail;
     if (!email) return;
-    await saveCapsule({
-      ...capsule,
-      ownerEmail: email,
-    });
-    const capsules = await getAllCapsules(email);
-    set({ capsules });
+    const owned = { ...capsule, ownerEmail: email };
+    await saveCapsules([owned]);
+    extensionBridge.upsert(owned);
+    set({ capsules: await getAllCapsules(email) });
   },
 
-  toggleFavorite: async (id) => {
+  mergeCapsules: async (incoming) => {
     const email = get().currentUserEmail;
-    const target = get().capsules.find((c) => c.id === id);
-    if (!email || !target) return;
-    const updated: ContextCapsule = {
-      ...target,
-      ownerEmail: email,
-      isFavorite: !target.isFavorite,
-      updatedAt: new Date().toISOString(),
-    };
-    await saveCapsule(updated);
-    const capsules = await getAllCapsules(email);
-    set({ capsules });
+    if (!email) return { save: [], sendBack: [], deleteRemote: [] };
+    const plan = planMerge(await getAllCapsules(email), incoming, await getTombstones(email));
+    if (plan.save.length > 0) {
+      await saveCapsules(plan.save.map((c) => ({ ...c, ownerEmail: email })));
+      // The user may have signed out or switched account while this was running.
+      if (get().currentUserEmail === email) set({ capsules: await getAllCapsules(email) });
+    }
+    return plan;
   },
 
+  markUsed: (id) => edit(id, () => ({ lastUsedAt: new Date().toISOString() })),
+  toggleFavorite: (id) => edit(id, (c) => ({ isFavorite: !c.isFavorite })),
   renameCapsule: async (id, title) => {
-    const email = get().currentUserEmail;
     const trimmed = title.trim();
-    if (!email || !trimmed) return;
-    const target = get().capsules.find((c) => c.id === id);
-    if (!target) return;
-    const updated: ContextCapsule = {
-      ...target,
-      ownerEmail: email,
-      title: trimmed,
-      updatedAt: new Date().toISOString(),
-    };
-    await saveCapsule(updated);
-    const capsules = await getAllCapsules(email);
-    set({ capsules });
+    if (trimmed) await edit(id, () => ({ title: trimmed }));
   },
-
-  deleteCapsule: async (id) => {
-    await deleteCapsuleById(id);
-    set((state) => ({
-      capsules: state.capsules.filter((c) => c.id !== id),
-      selectedCapsuleId:
-        state.selectedCapsuleId === id ? null : state.selectedCapsuleId,
-    }));
-  },
-
-  clearLocalData: async () => {
-    const email = get().currentUserEmail;
-    if (!email) return;
-    await clearAllCapsulesForUser(email);
-    set({ capsules: [], selectedCapsuleId: null });
-  },
-}));
+  deleteCapsule: (id) => remove([id]),
+  clearLocalData: () => remove(get().capsules.map((c) => c.id)),
+  };
+});

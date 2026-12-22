@@ -36,5 +36,6 @@ export function buildCapturedCapsule(extraction: ExtractionResult): ContextCapsu
     summary,
     continuationPrompt,
     schemaVersion: CAPSULE_SCHEMA_VERSION,
+    capture: extraction.capture,
   };
 }

@@ -11,7 +11,7 @@ import {
   Star,
   Trash2,
 } from 'lucide-react';
-import { exportCapsuleToMarkdown, type ContextCapsule } from '@contextbridge/shared';
+import type { ContextCapsule } from '@contextbridge/shared';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -30,11 +30,13 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { PlatformBadge } from '@/components/capsules/PlatformBadge';
+import { downloadJson, downloadMarkdown } from '@/lib/download';
 import { cn } from '@/lib/utils';
 
 interface CapsuleCardProps {
   capsule: ContextCapsule;
   onSelect: (id: string) => void;
+  onUsed: (id: string) => void;
   onToggleFavorite: (id: string) => void;
   onRename: (id: string, title: string) => void;
   onDelete: (id: string) => void;
@@ -43,6 +45,7 @@ interface CapsuleCardProps {
 export function CapsuleCard({
   capsule,
   onSelect,
+  onUsed,
   onToggleFavorite,
   onRename,
   onDelete,
@@ -50,6 +53,7 @@ export function CapsuleCard({
   const [isRenaming, setIsRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState(capsule.title);
   const [copied, setCopied] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const description =
     capsule.summary.originalObjective ||
@@ -63,33 +67,11 @@ export function CapsuleCard({
     year: 'numeric',
   });
 
-  const handleExportJson = () => {
-    const blob = new Blob([JSON.stringify(capsule, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `${capsule.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'capsule'}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleExportMarkdown = () => {
-    const md = exportCapsuleToMarkdown(capsule);
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `${capsule.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'capsule'}.md`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-  };
-
   const handleCopyContinuation = async () => {
     if (!capsule.continuationPrompt) return;
     await navigator.clipboard.writeText(capsule.continuationPrompt);
     setCopied(true);
+    onUsed(capsule.id);
     setTimeout(() => setCopied(false), 2000);
   };
 
@@ -182,18 +164,18 @@ export function CapsuleCard({
                   <Pencil className="h-3.5 w-3.5" />
                   Rename
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={handleExportJson}>
+                <DropdownMenuItem onClick={() => downloadJson(capsule)}>
                   <Download className="h-3.5 w-3.5" />
                   Export JSON
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={handleExportMarkdown}>
+                <DropdownMenuItem onClick={() => downloadMarkdown(capsule)}>
                   <FileText className="h-3.5 w-3.5" />
                   Export Markdown
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   className="text-destructive focus:text-destructive"
-                  onClick={() => onDelete(capsule.id)}
+                  onClick={() => setConfirmingDelete(true)}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   Delete
@@ -217,6 +199,35 @@ export function CapsuleCard({
         </div>
       </CardContent>
 
+      {confirmingDelete && (
+        <div
+          role="alertdialog"
+          aria-label={`Delete ${capsule.title}`}
+          className="flex items-center justify-between gap-2 border-t border-border bg-destructive/10 px-4 py-2 text-xs"
+        >
+          <span>Delete this capsule?</span>
+          <span className="flex gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs"
+              onClick={() => setConfirmingDelete(false)}
+              autoFocus
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              className="h-7 text-xs"
+              onClick={() => onDelete(capsule.id)}
+            >
+              Delete
+            </Button>
+          </span>
+        </div>
+      )}
+
       <CardFooter className="justify-between bg-muted/30">
         <span className="truncate text-[11px] text-muted-foreground">
           {capsule.originalConversationTitle}
@@ -235,7 +246,7 @@ export function CapsuleCard({
             </>
           ) : (
             <>
-              Continue Conversation
+              Copy to Continue
               <ArrowRight className="h-3 w-3" />
             </>
           )}

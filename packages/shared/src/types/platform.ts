@@ -42,7 +42,7 @@ export const SUPPORTED_PLATFORMS: Record<AIPlatform, PlatformInfo> = {
     id: 'copilot',
     name: 'Microsoft Copilot',
     shortName: 'Copilot',
-    domains: ['copilot.microsoft.com', 'm365.cloud.microsoft'],
+    domains: ['copilot.microsoft.com', 'copilot.com', 'm365.cloud.microsoft'],
     accentColor: '#0284C7',
   },
   perplexity: {

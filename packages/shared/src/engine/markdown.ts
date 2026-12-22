@@ -1,5 +1,6 @@
 import type { ContextCapsule } from '../types/capsule.js';
 import { SUPPORTED_PLATFORMS } from '../types/platform.js';
+import { fenceCode } from './text.js';
 
 function renderBulletSection(heading: string, items: string[]): string {
   if (items.length === 0) {
@@ -14,14 +15,14 @@ function renderBulletSection(heading: string, items: string[]): string {
  */
 export function exportCapsuleToMarkdown(capsule: ContextCapsule): string {
   const { summary } = capsule;
-  const platformName = SUPPORTED_PLATFORMS[capsule.sourcePlatform].name;
+  const platformName = SUPPORTED_PLATFORMS[capsule.sourcePlatform]?.name ?? capsule.sourcePlatform;
 
   const codeBlock =
     summary.importantCode.length > 0
       ? summary.importantCode
           .map(
             (s, i) =>
-              `#### Snippet ${i + 1}${s.explanation ? ` — ${s.explanation}` : ''}\n\`\`\`${s.language}\n${s.code}\n\`\`\``,
+              `#### Snippet ${i + 1}${s.explanation ? ` — ${s.explanation}` : ''}\n${fenceCode(s.language, s.code)}`,
           )
           .join('\n\n')
       : '_No code snippets recorded._';
@@ -55,6 +56,26 @@ export function exportCapsuleToMarkdown(capsule: ContextCapsule): string {
     `### 10. Important Code\n${codeBlock}`,
     renderBulletSection('11. User Preferences', summary.userPreferences),
     `### 12. Next Action\n${summary.nextAction || '_Not specified._'}`,
+    ...(summary.topics && summary.topics.length > 1
+      ? [
+          renderBulletSection(
+            'Topics in this conversation',
+            summary.topics.map(
+              (t) => `${t.label} (${t.status}, messages #${t.startMessage}-#${t.endMessage})`,
+            ),
+          ),
+        ]
+      : []),
+    ...(capsule.capture
+      ? [
+          renderBulletSection('Capture report', [
+            `Status: ${capsule.capture.status}`,
+            `Messages: ${capsule.capture.totalMessages} (${capsule.capture.userMessages} user, ${capsule.capture.assistantMessages} AI)`,
+            `Captured: ${capsule.capture.capturedAt}`,
+            ...capsule.capture.warnings,
+          ]),
+        ]
+      : []),
     `## Continuation Prompt\n\n${capsule.continuationPrompt}`,
     `## Original Conversation Transcript\n\n${transcript}`,
   ].join('\n\n');

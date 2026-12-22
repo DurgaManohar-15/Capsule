@@ -1,155 +1,167 @@
-import { normalizeEmail, type ContextCapsule } from '@contextbridge/shared';
-import { getCapsulesFromIndexedDb, saveCapsuleToIndexedDb } from './indexeddb';
+import { normalizeEmail, validateCapsuleImport, type ContextCapsule } from '@contextbridge/shared';
+import { moveLegacyCapsules } from './indexeddb';
 
-const STORAGE_KEY_CAPSULES = 'contextbridge_capsules';
-const STORAGE_KEY_GEMINI_KEY = 'contextbridge_gemini_api_key';
-const STORAGE_KEY_SESSION_GMAIL = 'contextbridge_session_gmail';
+/** One key per capsule, so two tabs saving at once cannot overwrite each other. */
+const CAPSULE_KEY_PREFIX = 'contextbridge_capsule:';
+/** Single array used before capsules had their own keys. */
+const LEGACY_CAPSULES_KEY = 'contextbridge_capsules';
+const GEMINI_KEY = 'contextbridge_gemini_api_key';
+const SESSION_GMAIL_KEY = 'contextbridge_session_gmail';
+
+const keyOf = (id: string) => `${CAPSULE_KEY_PREFIX}${id}`;
+const byNewest = (a: ContextCapsule, b: ContextCapsule) =>
+  Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
 
 function isExtensionContextValid(): boolean {
   try {
-    return typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id) && Boolean(chrome.storage?.local);
+    return (
+      typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id) && Boolean(chrome.storage?.local)
+    );
   } catch {
     return false;
   }
 }
 
+function requireContext(): void {
+  if (!isExtensionContextValid()) {
+    throw new Error('ContextBridge was updated. Refresh this page and try again.');
+  }
+}
+
+/** The profile used to label and filter capsules on this computer. Not an authentication. */
 export async function getActiveGmail(): Promise<string | null> {
   if (!isExtensionContextValid()) return null;
   try {
-    const sessionArea = chrome.storage?.session ?? chrome.storage?.local;
-    const result = await sessionArea.get(STORAGE_KEY_SESSION_GMAIL);
-    const val = result[STORAGE_KEY_SESSION_GMAIL];
-    return typeof val === 'string' && val.trim() ? normalizeEmail(val) : null;
+    const area = chrome.storage.session ?? chrome.storage.local;
+    const value = (await area.get(SESSION_GMAIL_KEY))[SESSION_GMAIL_KEY];
+    return typeof value === 'string' && value.trim() ? normalizeEmail(value) : null;
   } catch {
     return null;
   }
 }
 
 export async function setActiveGmail(email: string | null): Promise<void> {
-  if (!isExtensionContextValid()) return;
-  try {
-    const sessionArea = chrome.storage?.session ?? chrome.storage?.local;
-    if (email) {
-      await sessionArea.set({ [STORAGE_KEY_SESSION_GMAIL]: normalizeEmail(email) });
-    } else {
-      await sessionArea.remove(STORAGE_KEY_SESSION_GMAIL);
-    }
-  } catch {
-    // Ignore if context invalidated
-  }
+  requireContext();
+  const area = chrome.storage.session ?? chrome.storage.local;
+  if (email) await area.set({ [SESSION_GMAIL_KEY]: normalizeEmail(email) });
+  else await area.remove(SESSION_GMAIL_KEY);
 }
 
-export async function getStoredCapsules(ownerEmail?: string | null): Promise<ContextCapsule[]> {
-  let all: ContextCapsule[] = [];
-  if (isExtensionContextValid()) {
-    try {
-      const result = await chrome.storage.local.get(STORAGE_KEY_CAPSULES);
-      const raw = result[STORAGE_KEY_CAPSULES];
-      if (Array.isArray(raw) && raw.length > 0) {
-        all = raw as ContextCapsule[];
-      }
-    } catch {
-      // Fall back to IndexedDB if extension context was invalidated after reload
+async function readAllCapsules(): Promise<ContextCapsule[]> {
+  if (!isExtensionContextValid()) return [];
+  const stored = await chrome.storage.local.get(null);
+  const legacy = stored[LEGACY_CAPSULES_KEY];
+  if (Array.isArray(legacy)) {
+    const moved: Record<string, ContextCapsule> = {};
+    for (const capsule of legacy as ContextCapsule[]) {
+      if (capsule?.id && !stored[keyOf(capsule.id)]) moved[keyOf(capsule.id)] = capsule;
     }
+    await chrome.storage.local.set(moved);
+    await chrome.storage.local.remove(LEGACY_CAPSULES_KEY);
+    Object.assign(stored, moved);
   }
-  if (all.length === 0) {
-    all = await getCapsulesFromIndexedDb();
-  }
-  if (ownerEmail) {
-    const target = normalizeEmail(ownerEmail);
-    return all.filter(
-      (c) => !c.ownerEmail || normalizeEmail(c.ownerEmail) === target,
+  return Object.entries(stored)
+    .filter(([key]) => key.startsWith(CAPSULE_KEY_PREFIX))
+    .map(([, value]) => value as ContextCapsule)
+    .sort(byNewest);
+}
+
+const isVisibleTo = (capsule: ContextCapsule, owner: string | null) =>
+  !capsule.ownerEmail || (owner !== null && normalizeEmail(capsule.ownerEmail) === owner);
+
+/** Capsules of this profile plus those saved without one. Other profiles' are never returned. */
+export async function getStoredCapsules(ownerEmail?: string | null): Promise<ContextCapsule[]> {
+  const owner = ownerEmail ? normalizeEmail(ownerEmail) : null;
+  return (await readAllCapsules()).filter((c) => isVisibleTo(c, owner));
+}
+
+/** How many capsules are hidden because they belong to another profile. */
+export async function countHiddenCapsules(ownerEmail?: string | null): Promise<number> {
+  const owner = ownerEmail ? normalizeEmail(ownerEmail) : null;
+  return (await readAllCapsules()).filter((c) => !isVisibleTo(c, owner)).length;
+}
+
+/** Saves a capsule or throws; a failed save is never reported as saved. */
+export async function saveStoredCapsule(capsule: ContextCapsule): Promise<ContextCapsule[]> {
+  requireContext();
+  const owner = capsule.ownerEmail ?? (await getActiveGmail()) ?? undefined;
+  const scoped: ContextCapsule = {
+    ...capsule,
+    ownerEmail: owner ? normalizeEmail(owner) : undefined,
+  };
+  try {
+    await chrome.storage.local.set({ [keyOf(scoped.id)]: scoped });
+  } catch (err) {
+    throw new Error(
+      `The capsule could not be saved${err instanceof Error ? `: ${err.message}` : '.'}`,
     );
   }
-  return all;
+  return getStoredCapsules(owner);
 }
 
-export async function saveStoredCapsule(capsule: ContextCapsule): Promise<ContextCapsule[]> {
-  const activeEmail = capsule.ownerEmail ?? (await getActiveGmail()) ?? undefined;
-  const scopedCapsule: ContextCapsule = {
-    ...capsule,
-    ownerEmail: activeEmail ? normalizeEmail(activeEmail) : undefined,
-  };
-
-  await saveCapsuleToIndexedDb(scopedCapsule);
-
-  const existing = await getStoredCapsules();
-  const filtered = existing.filter((item) => item.id !== scopedCapsule.id);
-  const next = [scopedCapsule, ...filtered].sort(
-    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-  );
-
-  if (isExtensionContextValid()) {
-    try {
-      await chrome.storage.local.set({ [STORAGE_KEY_CAPSULES]: next });
-    } catch {
-      // Ignore if tab hasn't been refreshed after extension reload
-    }
-  }
-
-  return activeEmail
-    ? next.filter((c) => !c.ownerEmail || normalizeEmail(c.ownerEmail) === normalizeEmail(activeEmail))
-    : next;
+/** Saves an incoming copy only if it is newer than the stored one. */
+export async function saveIfNewer(capsule: ContextCapsule): Promise<boolean> {
+  requireContext();
+  const key = keyOf(capsule.id);
+  const existing = (await chrome.storage.local.get(key))[key] as ContextCapsule | undefined;
+  if (existing && Date.parse(existing.updatedAt) >= Date.parse(capsule.updatedAt)) return false;
+  await chrome.storage.local.set({ [key]: capsule });
+  return true;
 }
 
 export async function deleteStoredCapsule(
   id: string,
   ownerEmail?: string | null,
 ): Promise<ContextCapsule[]> {
-  const existing = await getStoredCapsules();
-  const next = existing.filter((item) => item.id !== id);
-  if (isExtensionContextValid()) {
-    try {
-      await chrome.storage.local.set({ [STORAGE_KEY_CAPSULES]: next });
-    } catch {
-      // Ignore
-    }
-  }
+  requireContext();
+  await readAllCapsules(); // Moves the legacy array first, so the capsule cannot come back.
+  await chrome.storage.local.remove(keyOf(id));
   return getStoredCapsules(ownerEmail);
 }
 
+/** Deletes exactly the capsules this profile can see. */
 export async function clearStoredCapsules(ownerEmail?: string | null): Promise<ContextCapsule[]> {
-  const existing = await getStoredCapsules();
-  const next = ownerEmail
-    ? existing.filter(
-      (c) => c.ownerEmail && normalizeEmail(c.ownerEmail) !== normalizeEmail(ownerEmail),
-    )
-    : [];
-  if (isExtensionContextValid()) {
-    try {
-      await chrome.storage.local.set({ [STORAGE_KEY_CAPSULES]: next });
-    } catch {
-      // Ignore
-    }
-  }
+  requireContext();
+  const visible = await getStoredCapsules(ownerEmail);
+  await chrome.storage.local.remove(visible.map((c) => keyOf(c.id)));
   return [];
 }
 
-export async function getGeminiApiKey(): Promise<string> {
-  const envKey =
-    typeof import.meta !== 'undefined' &&
-      typeof import.meta.env?.VITE_GEMINI_API_KEY === 'string'
-      ? import.meta.env.VITE_GEMINI_API_KEY.trim()
-      : '';
-
-  if (!isExtensionContextValid()) return envKey;
-  try {
-    const result = await chrome.storage.local.get(STORAGE_KEY_GEMINI_KEY);
-    const val = result[STORAGE_KEY_GEMINI_KEY];
-    if (typeof val === 'string' && val.trim().length > 0) {
-      return val.trim();
+/** Runs `listener` whenever any capsule is added, changed or removed. */
+export function onCapsulesChanged(listener: () => void): void {
+  if (!isExtensionContextValid()) return;
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && Object.keys(changes).some((k) => k.startsWith(CAPSULE_KEY_PREFIX))) {
+      listener();
     }
-    return envKey;
+  });
+}
+
+/** Moves capsules out of the database that older versions left on the website's origin. */
+export async function recoverLegacyCapsules(): Promise<void> {
+  if (!isExtensionContextValid()) return;
+  const known = new Set((await readAllCapsules()).map((c) => c.id));
+  await moveLegacyCapsules(async (raw) => {
+    const capsule = validateCapsuleImport(raw).capsule;
+    if (capsule && !known.has(capsule.id)) {
+      await chrome.storage.local.set({ [keyOf(capsule.id)]: capsule });
+    }
+  });
+}
+
+/** The key is only ever entered in the popup. It is never compiled into the extension. */
+export async function getGeminiApiKey(): Promise<string> {
+  if (!isExtensionContextValid()) return '';
+  try {
+    const value = (await chrome.storage.local.get(GEMINI_KEY))[GEMINI_KEY];
+    return typeof value === 'string' ? value.trim() : '';
   } catch {
-    return envKey;
+    return '';
   }
 }
 
 export async function setGeminiApiKey(apiKey: string): Promise<void> {
-  if (!isExtensionContextValid()) return;
-  try {
-    await chrome.storage.local.set({ [STORAGE_KEY_GEMINI_KEY]: apiKey.trim() });
-  } catch {
-    // Ignore if context invalidated
-  }
+  requireContext();
+  if (apiKey.trim()) await chrome.storage.local.set({ [GEMINI_KEY]: apiKey.trim() });
+  else await chrome.storage.local.remove(GEMINI_KEY);
 }

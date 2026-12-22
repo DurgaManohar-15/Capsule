@@ -1,19 +1,60 @@
 import { SUPPORTED_PLATFORMS, type ContextCapsule } from '@contextbridge/shared';
-import { buildCapturedCapsule } from '../capture/create-capsule';
 import {
   clearStoredCapsules,
+  countHiddenCapsules,
   deleteStoredCapsule,
   getActiveGmail,
   getStoredCapsules,
   saveStoredCapsule,
 } from '../storage/chrome-storage';
 import type { PlatformAdapter } from './adapters/types';
-import { captureFullConversationWithScroll } from './scroll-capture';
+import { captureAndSave, describeCapture } from './capture-session';
+import { transferPrompt, TRANSFER_MESSAGES } from './transfer';
 
 const TOP_HOST_ID = 'contextbridge-top-root';
 const INLINE_HOST_ID = 'contextbridge-inline-root';
 
-const CAPSULE_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/></svg>`;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const CAPSULE_PATHS = [
+  'm10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z',
+  'm8.5 8.5 7 7',
+];
+
+/** Built node by node because some of these sites forbid HTML strings (Trusted Types). */
+function capsuleIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  const attributes: Record<string, string> = {
+    width: '15',
+    height: '15',
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': '2',
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+    'aria-hidden': 'true',
+  };
+  for (const [name, value] of Object.entries(attributes)) svg.setAttribute(name, value);
+  for (const d of CAPSULE_PATHS) {
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', d);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+function span(text: string, className = ''): HTMLSpanElement {
+  const el = document.createElement('span');
+  if (className) el.className = className;
+  el.textContent = text;
+  return el;
+}
+
+function iconSpan(): HTMLSpanElement {
+  const el = span('', 'cb-pill-icon');
+  el.appendChild(capsuleIcon());
+  return el;
+}
 
 const WIDGET_CSS = `
   :host {
@@ -62,6 +103,14 @@ const WIDGET_CSS = `
     cursor: pointer;
     margin-right: 6px;
     transition: background 150ms ease, border-color 150ms ease;
+  }
+  .cb-pill:focus-visible,
+  .cb-inline-btn:focus-visible,
+  .cb-save-btn:focus-visible,
+  .cb-close:focus-visible,
+  .cb-item:focus-visible {
+    outline: 2px solid #465FFF;
+    outline-offset: 2px;
   }
   .cb-inline-btn:hover {
     background: rgba(70, 95, 255, 0.18);
@@ -130,6 +179,11 @@ const WIDGET_CSS = `
     background: #FEF2F2;
     color: #B91C1C;
   }
+  .cb-status.warning {
+    border-color: #FCD34D;
+    background: #FFFBEB;
+    color: #92400E;
+  }
   .cb-status.success {
     border-color: #86EFAC;
     background: #F0FDF4;
@@ -187,8 +241,12 @@ export class InPageCapsuleWidget {
   private popoverOpen = false;
   private popoverAnchor: 'top' | 'inline' = 'top';
   private isCapturing = false;
-  private statusText: { type: 'success' | 'error'; text: string } | null = null;
+  private statusText: { type: 'success' | 'warning' | 'error'; text: string } | null = null;
   private popoverHost: HTMLElement | null = null;
+  private saveLabel: HTMLElement | null = null;
+  private renderId = 0;
+  private capturedCount = 0;
+  private confirmingClear = false;
 
   constructor(adapter: PlatformAdapter) {
     this.adapter = adapter;
@@ -217,7 +275,7 @@ export class InPageCapsuleWidget {
     btn.type = 'button';
     btn.className = 'cb-pill';
     btn.title = 'ContextBridge — Save or Paste Context Capsule';
-    btn.innerHTML = `<span class="cb-pill-icon">${CAPSULE_SVG}</span><span>Capsule</span>`;
+    btn.append(iconSpan(), span('Capsule'));
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       void this.togglePopover('top');
@@ -246,7 +304,7 @@ export class InPageCapsuleWidget {
     btn.type = 'button';
     btn.className = 'cb-inline-btn';
     btn.title = 'ContextBridge Capsule — Save or Paste Context';
-    btn.innerHTML = `<span class="cb-pill-icon">${CAPSULE_SVG}</span><span>Capsule</span>`;
+    btn.append(iconSpan(), span('Capsule'));
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -271,6 +329,7 @@ export class InPageCapsuleWidget {
     this.popoverOpen = true;
     this.popoverAnchor = source;
     this.statusText = null;
+    this.confirmingClear = false;
     await this.renderPopover();
   }
 
@@ -280,8 +339,28 @@ export class InPageCapsuleWidget {
     this.popoverHost = null;
   }
 
+  private captureLabel(): string {
+    if (!this.isCapturing) return 'Save Current Conversation';
+    return this.capturedCount > 0
+      ? `Capturing... ${this.capturedCount} messages`
+      : 'Capturing full chat from start...';
+  }
+
+  /** Runs a storage action, shows any error, then redraws. */
+  private async run(action: () => Promise<unknown>): Promise<void> {
+    try {
+      await action();
+    } catch (err) {
+      this.statusText = {
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Something went wrong.',
+      };
+    }
+    await this.renderPopover();
+  }
+
   private async renderPopover(): Promise<void> {
-    this.popoverHost?.remove();
+    const renderId = ++this.renderId;
 
     const host = document.createElement('div');
     host.id = 'contextbridge-popover-root';
@@ -292,6 +371,13 @@ export class InPageCapsuleWidget {
 
     const panel = document.createElement('div');
     panel.className = 'cb-popover';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', 'ContextBridge capsules');
+    panel.addEventListener('keydown', (e) => {
+      // Keys typed here must not trigger the website's own shortcuts.
+      e.stopPropagation();
+      if (e.key === 'Escape') this.closePopover();
+    });
 
     if (this.popoverAnchor === 'top') {
       panel.style.top = '52px';
@@ -311,11 +397,12 @@ export class InPageCapsuleWidget {
 
     const header = document.createElement('div');
     header.className = 'cb-header';
-    header.innerHTML = `<span class="cb-title">ContextBridge Capsule</span>`;
+    header.appendChild(span('ContextBridge Capsule', 'cb-title'));
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'cb-close';
     closeBtn.textContent = '✕';
+    closeBtn.setAttribute('aria-label', 'Close');
     closeBtn.addEventListener('click', () => this.closePopover());
     header.appendChild(closeBtn);
 
@@ -323,9 +410,9 @@ export class InPageCapsuleWidget {
     saveBtn.type = 'button';
     saveBtn.className = 'cb-save-btn';
     saveBtn.disabled = this.isCapturing;
-    saveBtn.innerHTML = `${CAPSULE_SVG}<span>${
-      this.isCapturing ? 'Capturing full chat from start...' : 'Save Current Conversation'
-    }</span>`;
+    const saveLabel = span(this.captureLabel());
+    saveBtn.append(capsuleIcon(), saveLabel);
+    this.saveLabel = saveLabel;
     saveBtn.addEventListener('click', () => void this.handleSaveCurrent());
 
     panel.appendChild(header);
@@ -334,6 +421,7 @@ export class InPageCapsuleWidget {
     if (this.statusText) {
       const statusEl = document.createElement('div');
       statusEl.className = `cb-status ${this.statusText.type}`;
+      statusEl.setAttribute('role', 'status');
       statusEl.textContent = this.statusText.text;
       panel.appendChild(statusEl);
     }
@@ -357,12 +445,18 @@ export class InPageCapsuleWidget {
       clearBtn.type = 'button';
       clearBtn.className = 'cb-close';
       clearBtn.style.fontSize = '11px';
-      clearBtn.textContent = 'Clear All';
+      clearBtn.textContent = this.confirmingClear
+        ? `Delete all ${capsules.length}?`
+        : 'Clear All';
+      if (this.confirmingClear) clearBtn.style.color = '#B91C1C';
       clearBtn.addEventListener('click', () => {
-        void (async () => {
-          await clearStoredCapsules(activeEmail);
-          await this.renderPopover();
-        })();
+        if (!this.confirmingClear) {
+          this.confirmingClear = true;
+          void this.renderPopover();
+          return;
+        }
+        this.confirmingClear = false;
+        void this.run(() => clearStoredCapsules(activeEmail));
       });
       labelRow.appendChild(clearBtn);
     }
@@ -388,25 +482,24 @@ export class InPageCapsuleWidget {
         item.style.flex = '1';
         item.style.minWidth = '0';
         const platformName = SUPPORTED_PLATFORMS[capsule.sourcePlatform]?.shortName ?? capsule.sourcePlatform;
-        item.innerHTML = `
-          <div class="cb-item-title"></div>
-          <div class="cb-item-meta"></div>
-        `;
-        item.querySelector('.cb-item-title')!.textContent = capsule.title;
-        item.querySelector('.cb-item-meta')!.textContent = `${capsule.messageCount} msgs · ${platformName} · Click to paste`;
+        const title = document.createElement('div');
+        title.className = 'cb-item-title';
+        title.textContent = capsule.title;
+        const meta = document.createElement('div');
+        meta.className = 'cb-item-meta';
+        meta.textContent = `${capsule.messageCount} msgs · ${platformName} · Click to paste`;
+        item.append(title, meta);
         item.addEventListener('click', () => void this.handlePasteCapsule(capsule));
 
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'cb-close';
         delBtn.title = 'Delete this capsule';
+        delBtn.setAttribute('aria-label', `Delete ${capsule.title}`);
         delBtn.textContent = '🗑';
         delBtn.addEventListener('click', (e) => {
           e.stopPropagation();
-          void (async () => {
-            await deleteStoredCapsule(capsule.id, activeEmail);
-            await this.renderPopover();
-          })();
+          void this.run(() => deleteStoredCapsule(capsule.id, activeEmail));
         });
 
         row.appendChild(item);
@@ -416,6 +509,17 @@ export class InPageCapsuleWidget {
       panel.appendChild(list);
     }
 
+    const hidden = await countHiddenCapsules(activeEmail);
+    if (hidden > 0) {
+      const note = document.createElement('div');
+      note.className = 'cb-empty';
+      note.textContent = `${hidden} more ${hidden === 1 ? 'capsule belongs' : 'capsules belong'} to another profile. Choose the profile in the extension popup to see ${hidden === 1 ? 'it' : 'them'}.`;
+      panel.appendChild(note);
+    }
+
+    // A newer render, or a close, may have happened while storage was being read.
+    if (renderId !== this.renderId || !this.popoverOpen) return;
+    this.popoverHost?.remove();
     shadow.appendChild(style);
     shadow.appendChild(panel);
     document.body.appendChild(host);
@@ -425,42 +529,20 @@ export class InPageCapsuleWidget {
   private async handleSaveCurrent(): Promise<void> {
     if (this.isCapturing) return;
     this.isCapturing = true;
+    this.capturedCount = 0;
     this.statusText = null;
     await this.renderPopover();
 
     try {
-      const extraction = await captureFullConversationWithScroll(this.adapter);
-      if (extraction.messages.length === 0) {
-        this.statusText = {
-          type: 'error',
-          text: 'No conversation messages found on this page yet.',
-        };
-        return;
-      }
-
-      const capsule = buildCapturedCapsule(extraction);
-      let usedGeminiAi = false;
-      if (typeof chrome !== 'undefined' && chrome.runtime?.id && chrome.runtime.sendMessage) {
-        try {
-          const enhanced = (await chrome.runtime.sendMessage({
-            type: 'ENHANCE_WITH_GEMINI',
-            title: capsule.title,
-            messages: capsule.messages,
-          })) as { enhancedPrompt?: string | null } | undefined;
-          if (enhanced?.enhancedPrompt) {
-            capsule.continuationPrompt = enhanced.enhancedPrompt;
-            usedGeminiAi = true;
-          }
-        } catch {
-          // Keep rule-based continuation prompt if enhancement fails
-        }
-      }
-      await saveStoredCapsule(capsule);
+      const saved = await captureAndSave(this.adapter, {
+        onProgress: (count) => {
+          this.capturedCount = count;
+          if (this.saveLabel) this.saveLabel.textContent = this.captureLabel();
+        },
+      });
       this.statusText = {
-        type: 'success',
-        text: `Saved "${capsule.title}" (${capsule.messageCount} msgs · ${
-          usedGeminiAi ? 'AI summary' : 'basic summary'
-        }).`,
+        type: saved.capsule.capture?.status === 'complete' ? 'success' : 'warning',
+        text: describeCapture(saved),
       };
     } catch (err) {
       this.statusText = {
@@ -474,21 +556,23 @@ export class InPageCapsuleWidget {
   }
 
   private async handlePasteCapsule(capsule: ContextCapsule): Promise<void> {
-    const ok = this.adapter.insertPrompt(capsule.continuationPrompt);
-    if (!ok) {
-      this.statusText = {
-        type: 'error',
-        text: 'Could not find the query input box on this page.',
-      };
+    const result = await transferPrompt(this.adapter, capsule.continuationPrompt);
+    if (result === 'failed') {
+      this.statusText = { type: 'error', text: TRANSFER_MESSAGES[result] };
       await this.renderPopover();
       return;
     }
-
-    await saveStoredCapsule({
-      ...capsule,
-      lastUsedAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    });
-    this.closePopover();
+    const now = new Date().toISOString();
+    try {
+      await saveStoredCapsule({ ...capsule, lastUsedAt: now, updatedAt: now });
+    } catch {
+      // The transfer worked; only the "last used" date could not be stored.
+    }
+    if (result === 'inserted') {
+      this.closePopover();
+      return;
+    }
+    this.statusText = { type: 'warning', text: TRANSFER_MESSAGES[result] };
+    await this.renderPopover();
   }
 }

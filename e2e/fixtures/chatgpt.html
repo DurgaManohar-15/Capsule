@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- Imitates ChatGPT's signed-in layout of late 2026: only a window of messages is in the page,
+     older history loads on demand, and messages are marked with data-content-search-unit-key. -->
+<title>Shop backend - ChatGPT</title>
+<style>
+  body { margin: 0 } #scroller { height: 600px; overflow-y: auto; position: relative }
+  .unit { position: absolute; left: 0; right: 0; height: 180px; overflow: hidden }
+  [data-user-message-bubble] { white-space: pre-wrap }
+</style>
+<main>
+  <div role="presentation" data-app-action-timeline-scroll style="height:0;overflow:hidden">
+    <div data-content-search-unit-key="fallback-turn-0:0:user"><div data-user-message-bubble="true">HIDDEN COPY</div></div>
+  </div>
+  <div id="scroller" role="region" data-app-action-timeline-scroll><div id="sizer" style="position:relative"></div></div>
+  <form>
+    <div class="ProseMirror" id="prompt-textarea" contenteditable="true"></div>
+    <button type="button">Think</button><button type="submit">Send</button>
+  </form>
+</main>
+<script>
+  window.submitted = 0;
+  document.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); window.submitted++; });
+  const H = 180, TURNS = 45, all = [];
+  for (let i = 0; i < TURNS; i++) {
+    all.push(['user', i === 0 ? 'Build a shop backend with Spring Boot. We must use JWT.'
+      : i === TURNS - 1 ? 'The /admin route returns 403. Why?' : i % 3 ? 'continue' : `Add feature ${i}\n  with an indented line`]);
+    if (i < TURNS - 1) all.push(['assistant', i]);
+  }
+  let first = 50; // Older messages load when the user reaches the top.
+  let loading = false;
+  const scroller = document.getElementById('scroller'), sizer = document.getElementById('sizer');
+  function assistant(n) {
+    // Half of the replies are identical, like short confirmations in a real chat.
+    if (n % 3 === 1) return '<p>Okay, moving on.</p>';
+    return `<p>I have implemented feature ${n}.</p><ol><li>One<ul><li>Nested</li></ul></li><li>Two</li></ol>
+      <table><tr><th>Name</th><th>Type</th></tr><tr><td>id</td><td>Long</td></tr></table>
+      <div><div data-markdown-copy="exclude"><span>java</span><button>Copy</button></div>
+      <div class="cm-editor"><div class="cm-content"><div class="cm-line">class F${n} {</div><div class="cm-line">    int id;</div><div class="cm-line"></div><div class="cm-line"></div><div class="cm-line">}</div></div></div></div>`;
+  }
+  function render() {
+    const list = all.slice(first);
+    sizer.style.height = `${list.length * H}px`;
+    const from = Math.max(0, Math.floor(scroller.scrollTop / H) - 1), to = Math.min(list.length, from + 7);
+    sizer.innerHTML = '';
+    for (let i = from; i < to; i++) {
+      const [role, body] = list[i], el = document.createElement('div');
+      el.className = 'unit'; el.style.top = `${i * H}px`;
+      el.dataset.contentSearchUnitKey = `fallback-turn-${i}:0:${role}`;
+      el.innerHTML = role === 'user' ? '<h4>You said:</h4><div data-user-message-bubble="true"></div>'
+        : `<h4>ChatGPT said:</h4><div data-markdown-copy="contents">${assistant(body)}</div><div><button>Copy</button><button>Share</button></div>`;
+      if (role === 'user') el.lastChild.textContent = body;
+      sizer.appendChild(el);
+    }
+  }
+  scroller.addEventListener('scroll', () => {
+    setTimeout(render, 30);
+    if (scroller.scrollTop < 5 && first > 0 && !loading) {
+      loading = true;
+      setTimeout(() => { const n = Math.min(25, first); first -= n; render(); scroller.scrollTop = n * H; loading = false; }, 300);
+    }
+  });
+  render(); scroller.scrollTop = sizer.offsetHeight; setTimeout(render, 40);
+  window.expected = all;
+</script>

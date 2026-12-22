@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -9,8 +9,8 @@ import {
   Save,
 } from 'lucide-react';
 import {
+  assessContextQuality,
   buildContinuationPrompt,
-  exportCapsuleToMarkdown,
   type CapsuleStatus,
   type ContextCapsule,
   type ContextSummary,
@@ -20,12 +20,15 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { PlatformBadge } from '@/components/capsules/PlatformBadge';
+import { QualityReport } from '@/components/capsules/QualityReport';
+import { downloadJson, downloadMarkdown } from '@/lib/download';
 import { cn } from '@/lib/utils';
 
 interface CapsuleDetailViewProps {
   capsule: ContextCapsule;
   onBack: () => void;
   onSave: (updated: ContextCapsule) => Promise<void>;
+  onUsed: (id: string) => void;
 }
 
 function linesToArray(value: string): string[] {
@@ -35,16 +38,13 @@ function linesToArray(value: string): string[] {
     .filter(Boolean);
 }
 
-function arrayToLines(items: string[]): string {
-  return items.join('\n');
-}
-
 export function CapsuleDetailView({
   capsule,
   onBack,
   onSave,
+  onUsed,
 }: CapsuleDetailViewProps) {
-  const [activeTab, setActiveTab] = useState<'summary' | 'transcript'>('summary');
+  const [activeTab, setActiveTab] = useState<'summary' | 'transcript' | 'quality'>('summary');
   const [title, setTitle] = useState(capsule.title);
   const [status, setStatus] = useState<CapsuleStatus>(capsule.status);
   const [summary, setSummary] = useState<ContextSummary>(capsule.summary);
@@ -54,6 +54,21 @@ export function CapsuleDetailView({
   const [isSaving, setIsSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  const [saveError, setSaveError] = useState('');
+
+  /** The capsule as it currently looks on screen, including unsaved edits. */
+  const current = useMemo<ContextCapsule>(
+    () => ({
+      ...capsule,
+      title: title.trim() || capsule.title,
+      status,
+      summary,
+      continuationPrompt,
+    }),
+    [capsule, title, status, summary, continuationPrompt],
+  );
+  const quality = useMemo(() => assessContextQuality(current), [current]);
 
   const handleRegeneratePrompt = () => {
     const regenerated = buildContinuationPrompt({
@@ -67,55 +82,22 @@ export function CapsuleDetailView({
 
   const handleSaveChanges = async () => {
     setIsSaving(true);
+    setSaveError('');
     try {
-      const updated: ContextCapsule = {
-        ...capsule,
-        title: title.trim() || capsule.title,
-        status,
-        summary,
-        continuationPrompt,
-        updatedAt: new Date().toISOString(),
-      };
-      await onSave(updated);
+      await onSave({ ...current, updatedAt: new Date().toISOString() });
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 2000);
+    } catch {
+      setSaveError('Your changes could not be saved in this browser. Copy them before leaving.');
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleExportJson = () => {
-    const blob = new Blob([JSON.stringify(capsule, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(title || capsule.title).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleExportMarkdown = () => {
-    const md = exportCapsuleToMarkdown({
-      ...capsule,
-      title: title.trim() || capsule.title,
-      status,
-      summary,
-      continuationPrompt,
-    });
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(title || capsule.title).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   const handleCopyPrompt = async () => {
     await navigator.clipboard.writeText(continuationPrompt);
     setCopied(true);
+    onUsed(capsule.id);
     setTimeout(() => setCopied(false), 2000);
   };
 
@@ -132,11 +114,11 @@ export function CapsuleDetailView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={handleExportMarkdown}>
+          <Button variant="outline" size="sm" onClick={() => downloadMarkdown(current)}>
             <FileText className="h-3.5 w-3.5" />
             Export Markdown
           </Button>
-          <Button variant="outline" size="sm" onClick={handleExportJson}>
+          <Button variant="outline" size="sm" onClick={() => downloadJson(current)}>
             <Download className="h-3.5 w-3.5" />
             Export JSON
           </Button>
@@ -150,6 +132,12 @@ export function CapsuleDetailView({
           </Button>
         </div>
       </div>
+
+      {saveError && (
+        <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-2 text-xs text-destructive">
+          {saveError}
+        </p>
+      )}
 
       <Card>
         <CardContent className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-3">
@@ -201,9 +189,24 @@ export function CapsuleDetailView({
         >
           Original Transcript ({capsule.messages.length})
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('quality')}
+          className={cn(
+            'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+            activeTab === 'quality'
+              ? 'bg-primary text-primary-foreground'
+              : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+          )}
+        >
+          Quality & Capture
+          {quality.warnings.length > 0 && ` (${quality.warnings.length})`}
+        </button>
       </div>
 
-      {activeTab === 'summary' ? (
+      {activeTab === 'quality' ? (
+        <QualityReport report={quality} capture={capsule.capture} topics={summary.topics} />
+      ) : activeTab === 'summary' ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <Card>
             <CardHeader className="pb-3">
@@ -220,59 +223,45 @@ export function CapsuleDetailView({
                 value={summary.projectBackground}
                 onChange={(v) => setSummary({ ...summary, projectBackground: v })}
               />
-              <FieldTextarea
+              <ListField
                 label="3. Important Requirements (one per line)"
-                value={arrayToLines(summary.importantRequirements)}
-                onChange={(v) =>
-                  setSummary({ ...summary, importantRequirements: linesToArray(v) })
-                }
+                items={summary.importantRequirements}
+                onChange={(items) => setSummary({ ...summary, importantRequirements: items })}
               />
-              <FieldTextarea
+              <ListField
                 label="4. Technical Stack (one per line)"
-                value={arrayToLines(summary.technicalStack)}
-                onChange={(v) =>
-                  setSummary({ ...summary, technicalStack: linesToArray(v) })
-                }
+                items={summary.technicalStack}
+                onChange={(items) => setSummary({ ...summary, technicalStack: items })}
               />
-              <FieldTextarea
+              <ListField
                 label="5. Completed Work (one per line)"
-                value={arrayToLines(summary.completedWork)}
-                onChange={(v) =>
-                  setSummary({ ...summary, completedWork: linesToArray(v) })
-                }
+                items={summary.completedWork}
+                onChange={(items) => setSummary({ ...summary, completedWork: items })}
               />
-              <FieldTextarea
+              <ListField
                 label="6. Important Decisions (one per line)"
-                value={arrayToLines(summary.importantDecisions)}
-                onChange={(v) =>
-                  setSummary({ ...summary, importantDecisions: linesToArray(v) })
-                }
+                items={summary.importantDecisions}
+                onChange={(items) => setSummary({ ...summary, importantDecisions: items })}
               />
               <FieldTextarea
                 label="7. Current Progress"
                 value={summary.currentProgress}
                 onChange={(v) => setSummary({ ...summary, currentProgress: v })}
               />
-              <FieldTextarea
+              <ListField
                 label="8. Pending Tasks (one per line)"
-                value={arrayToLines(summary.pendingTasks)}
-                onChange={(v) =>
-                  setSummary({ ...summary, pendingTasks: linesToArray(v) })
-                }
+                items={summary.pendingTasks}
+                onChange={(items) => setSummary({ ...summary, pendingTasks: items })}
               />
-              <FieldTextarea
+              <ListField
                 label="9. Errors and Problems (one per line)"
-                value={arrayToLines(summary.errorsAndProblems)}
-                onChange={(v) =>
-                  setSummary({ ...summary, errorsAndProblems: linesToArray(v) })
-                }
+                items={summary.errorsAndProblems}
+                onChange={(items) => setSummary({ ...summary, errorsAndProblems: items })}
               />
-              <FieldTextarea
+              <ListField
                 label="11. User Preferences (one per line)"
-                value={arrayToLines(summary.userPreferences)}
-                onChange={(v) =>
-                  setSummary({ ...summary, userPreferences: linesToArray(v) })
-                }
+                items={summary.userPreferences}
+                onChange={(items) => setSummary({ ...summary, userPreferences: items })}
               />
               <FieldTextarea
                 label="12. Next Action"
@@ -285,7 +274,12 @@ export function CapsuleDetailView({
           <div className="space-y-4">
             <Card>
               <CardHeader className="flex flex-row items-center justify-between pb-3">
-                <CardTitle>Continuation Prompt</CardTitle>
+                <CardTitle>
+                  Continuation Prompt
+                  <span className="ml-2 text-[11px] font-normal text-muted-foreground">
+                    about {quality.promptTokens.toLocaleString()} tokens
+                  </span>
+                </CardTitle>
                 <Button
                   variant="outline"
                   size="sm"
@@ -377,17 +371,45 @@ function FieldTextarea({
   value: string;
   onChange: (value: string) => void;
 }) {
+  const id = useId();
   return (
     <div>
-      <label className="mb-1 block text-xs font-medium text-muted-foreground">
+      <label htmlFor={id} className="mb-1 block text-xs font-medium text-muted-foreground">
         {label}
       </label>
       <textarea
+        id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        rows={2}
+        rows={Math.min(8, Math.max(2, value.split('\n').length))}
         className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs leading-relaxed text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
     </div>
+  );
+}
+
+/**
+ * Edits a list as one item per line. The text being typed is kept as it is; cleaning it on
+ * every keystroke would swallow spaces and new lines.
+ */
+function ListField({
+  label,
+  items,
+  onChange,
+}: {
+  label: string;
+  items: string[];
+  onChange: (items: string[]) => void;
+}) {
+  const [draft, setDraft] = useState(() => items.join('\n'));
+  return (
+    <FieldTextarea
+      label={label}
+      value={draft}
+      onChange={(value) => {
+        setDraft(value);
+        onChange(linesToArray(value));
+      }}
+    />
   );
 }

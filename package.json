@@ -14,6 +14,10 @@
     "build:dashboard": "npm --workspace=@contextbridge/shared run build && npm --workspace=@contextbridge/dashboard run build",
     "build:extension": "npm --workspace=@contextbridge/shared run build && npm --workspace=@contextbridge/extension run build",
     "typecheck": "npm --workspace=@contextbridge/shared run typecheck && npm --workspace=@contextbridge/dashboard run typecheck && npm --workspace=@contextbridge/extension run typecheck",
-    "test": "npm --workspace=@contextbridge/shared run test && npm --workspace=@contextbridge/dashboard run test && npm --workspace=@contextbridge/extension run test"
+    "test": "npm --workspace=@contextbridge/shared run test && npm --workspace=@contextbridge/dashboard run test && npm --workspace=@contextbridge/extension run test",
+    "test:e2e": "node e2e/extension.e2e.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1"
   }
 }

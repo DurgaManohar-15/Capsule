@@ -1,8 +1,11 @@
 import { normalizeEmail, type ContextCapsule } from '@contextbridge/shared';
+import type { Tombstone } from './merge';
 
 const DB_NAME = 'contextbridge_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_CAPSULES = 'capsules';
+/** Ids of deleted capsules, so another copy cannot bring them back. */
+const STORE_TOMBSTONES = 'tombstones';
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -21,68 +24,75 @@ function openDatabase(): Promise<IDBDatabase> {
           store.createIndex('ownerEmail', 'ownerEmail', { unique: false });
         }
       }
+      if (!db.objectStoreNames.contains(STORE_TOMBSTONES)) {
+        db.createObjectStore(STORE_TOMBSTONES, { keyPath: 'id' });
+      }
     };
 
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      // Lets another tab with a newer version upgrade the database.
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+    request.onblocked = () =>
+      reject(new Error('Close other ContextBridge dashboard tabs, then reload this page.'));
     request.onerror = () => reject(request.error ?? new Error('Failed to open IndexedDB'));
   });
 }
 
-export async function getAllCapsules(ownerEmail: string): Promise<ContextCapsule[]> {
-  const normalized = normalizeEmail(ownerEmail);
+/** Runs `work` in one transaction and resolves once it is safely committed. */
+async function transact<T>(
+  mode: IDBTransactionMode,
+  work: (capsules: IDBObjectStore, tombstones: IDBObjectStore) => IDBRequest<T> | void,
+): Promise<T | undefined> {
   const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_CAPSULES, 'readonly');
-    const store = tx.objectStore(STORE_CAPSULES);
-    const req = store.getAll();
-    req.onsuccess = () => {
-      const items = (req.result as ContextCapsule[])
-        .filter((item) => item.ownerEmail && normalizeEmail(item.ownerEmail) === normalized)
-        .sort(
-          (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-        );
-      resolve(items);
-    };
-    req.onerror = () => reject(req.error ?? new Error('Failed to read capsules'));
-  });
-}
-
-export async function saveCapsule(capsule: ContextCapsule): Promise<void> {
-  const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_CAPSULES, 'readwrite');
-    const store = tx.objectStore(STORE_CAPSULES);
-    const req = store.put({
-      ...capsule,
-      ownerEmail: capsule.ownerEmail ? normalizeEmail(capsule.ownerEmail) : undefined,
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction([STORE_CAPSULES, STORE_TOMBSTONES], mode);
+      const request = work(tx.objectStore(STORE_CAPSULES), tx.objectStore(STORE_TOMBSTONES));
+      tx.oncomplete = () => resolve(request ? request.result : undefined);
+      tx.onerror = () => reject(tx.error ?? new Error('The local database request failed.'));
+      tx.onabort = () => reject(tx.error ?? new Error('The local database request was cancelled.'));
     });
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error ?? new Error('Failed to save capsule'));
-  });
+  } finally {
+    db.close();
+  }
 }
 
-export async function deleteCapsuleById(id: string): Promise<void> {
-  const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_CAPSULES, 'readwrite');
-    const store = tx.objectStore(STORE_CAPSULES);
-    const req = store.delete(id);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error ?? new Error('Failed to delete capsule'));
-  });
+export async function getAllCapsules(ownerEmail: string): Promise<ContextCapsule[]> {
+  const items = await transact<ContextCapsule[]>('readonly', (capsules) =>
+    capsules.index('ownerEmail').getAll(normalizeEmail(ownerEmail)),
+  );
+  return (items ?? []).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 }
 
-export async function clearAllCapsulesForUser(ownerEmail: string): Promise<void> {
-  const normalized = normalizeEmail(ownerEmail);
-  const db = await openDatabase();
-  const userCapsules = await getAllCapsules(normalized);
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_CAPSULES, 'readwrite');
-    const store = tx.objectStore(STORE_CAPSULES);
-    for (const c of userCapsules) {
-      store.delete(c.id);
+/** Saves capsules and clears any earlier deletion record for them. */
+export async function saveCapsules(capsules: readonly ContextCapsule[]): Promise<void> {
+  if (capsules.length === 0) return;
+  await transact('readwrite', (store, tombstones) => {
+    for (const capsule of capsules) {
+      store.put({
+        ...capsule,
+        ownerEmail: capsule.ownerEmail ? normalizeEmail(capsule.ownerEmail) : undefined,
+      });
+      tombstones.delete(capsule.id);
     }
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('Failed to clear user capsules'));
   });
+}
+
+export async function deleteCapsules(ids: readonly string[], ownerEmail: string): Promise<void> {
+  const deletedAt = new Date().toISOString();
+  await transact('readwrite', (store, tombstones) => {
+    for (const id of ids) {
+      store.delete(id);
+      tombstones.put({ id, deletedAt, ownerEmail: normalizeEmail(ownerEmail) } satisfies Tombstone);
+    }
+  });
+}
+
+export async function getTombstones(ownerEmail: string): Promise<Tombstone[]> {
+  const owner = normalizeEmail(ownerEmail);
+  const items = await transact<Tombstone[]>('readonly', (_, tombstones) => tombstones.getAll());
+  return (items ?? []).filter((t) => t.ownerEmail === owner);
 }
