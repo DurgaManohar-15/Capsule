@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "ContextBridge",
-  "version": "1.0.0",
-  "description": "Save a full AI chat and continue it in another AI. Works with ChatGPT, Gemini, Claude, Copilot, Perplexity, DeepSeek and Grok.",
+  "version": "1.0.1",
+  "description": "Save a conversation from one AI assistant and continue it in another without losing the context.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",

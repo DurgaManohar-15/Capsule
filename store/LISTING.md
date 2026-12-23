@@ -9,29 +9,27 @@ Copy each part into the matching field in the Developer Dashboard.
 **Description**
 
 ```
-Hit a usage limit, or want a second opinion from another AI? ContextBridge saves your chat and lets you continue it in a different AI without explaining everything again.
+Running out of messages in one AI assistant, or want a second opinion from another? ContextBridge stores your conversation and lets you pick it up somewhere else without explaining everything again.
 
 HOW IT WORKS
-1. Open a chat and click the Capsule button next to the message box.
-2. Click Save Current Conversation. The whole chat is read from the start.
-3. Open another AI, click Capsule and choose the chat. A ready-made prompt appears in the message box. You check it and send it yourself.
+1. Open a conversation and click the Capsule button beside the message box.
+2. Click Save Current Conversation. Everything is read from the beginning.
+3. Go to a different assistant, open Capsule and select what you need. A prepared prompt appears for you to check and send.
 
 WHAT YOU GET
-• A summary of the goal, decisions, requirements and next step
-• The original messages, kept word for word with code and tables
-• A dashboard to search, edit, export and delete your saved chats
-• Earlier chats kept for your profile and hidden until you ask for them
-
-WORKS WITH
-ChatGPT, Google Gemini, Claude, Microsoft Copilot, Perplexity, DeepSeek and Grok. Poe, Mistral and Hugging Face are supported on a best-effort basis.
+• A summary of your goal, decisions, requirements and next step
+• The original messages, word for word, with code and tables
+• A dashboard where you can search, edit, export and delete
+• Earlier items stay with your profile and are hidden until you ask for them
 
 YOUR DATA
-• Nothing is saved until you click Save
-• Messages are never sent for you
-• Chats are stored in your browser
-• An optional Gemini summary uses your own API key and sends the chat to Google. It is off until you add a key.
+• Nothing is kept until you press the button, and nothing is sent for you
+• Everything stays in your browser by default
+• An optional summary feature uses your own Google Gemini API key. It is off until you add one, and then it shares that conversation with Google.
 
-ContextBridge is an independent project. It is not affiliated with or endorsed by the AI services named above.
+The full list of supported websites: https://capsule-pied-alpha.vercel.app/supported.html
+
+ContextBridge is an independent project and is not affiliated with the companies whose websites it supports.
 ```
 
 **Category:** Productivity (choose "Tools" or "Workflow & Planning" if the list is split further)
@@ -90,6 +88,10 @@ No account is needed.
 3. Open a new chat on another of these sites, click Capsule and choose the saved chat. The prompt appears in the message box and is not sent.
 4. Click the extension icon, then Dashboard. Choose "Continue without signing in" to see the saved chat.
 ```
+
+## Keywords
+
+Google rejected version 1.0.0 (Yellow Argon) for listing AI names. Never list more than five brands or repeat a word more than five times in the summary or description. The list belongs on `/supported.html`.
 
 ## Updating later
 
